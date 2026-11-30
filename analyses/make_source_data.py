@@ -1,4 +1,4 @@
-"""Write the Source Data excel file for the main figures with one sheet per figure.
+"""Write the Source Data Excel file for the main figures with one sheet per figure.
 
 Values come from the same result files the figure scripts use.
 """
@@ -11,22 +11,22 @@ import pandas as pd
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-REPO = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(REPO), str(REPO / "en_svm_models"), str(REPO / "structure_function_coupling")]
-
-import plot_group_connectivity_figure as pgc  # noqa: E402
-import plot_sfc_difference as psd  # noqa: E402
-import plot_sfc_em_cortex as pse  # noqa: E402
-from plot_feature_importance import (  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "en_svm_models"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "structure_function_coupling"))
+import plot_group_connectivity_figure as pgc
+import plot_sfc_difference as psd
+import plot_sfc_em_cortex as pse
+from plot_feature_importance import (
     FEATURE_TYPE_STYLE,
     MODEL_TITLES,
     NETWORK_LABELS,
-    TOP_N,
+    feature_importance_csv,
     load_and_prepare,
+    top_features,
 )
 
-from config import ML_ATLAS as EN_ATLAS  # noqa: E402
-from config import ML_RESULTS_DIR as RESULTS_DIR  # noqa: E402
+from config import SESSIONS, SUBJECTS
 
 OUTPUT_PATH = Path(__file__).parent / "figures" / "source_data.xlsx"
 EN_MODELS = {"A": "t1", "B": "t1_slope"}  # Figure 2 panel -> feature set
@@ -39,6 +39,15 @@ NETWORK_NAMES = {  # Figure 3 label -> full name
     "SN": "Salience network",
     "Sensory": "Sensory",
 }
+LME_COLUMNS = [
+    "Network",
+    "Parcellation",
+    "Standardized β",
+    "95% CI lower",
+    "95% CI upper",
+    "p (uncorrected)",
+    "p (FDR-corrected)",
+]
 
 Block = tuple[str, pd.DataFrame, bool]  # (title, table, write index)
 
@@ -49,14 +58,20 @@ def figure_1() -> list[Block]:
     Returns:
         One block per panel.
     """
-    sc, fc, sfc = pgc.load_or_compute_group_means(Path(pgc.__file__).parent / f"group_means_{pgc.ATLAS}.npz")
+    sc, fc, sfc = pgc.load_or_compute_group_means(pgc.CACHE_PATH)
     np.fill_diagonal(sc, 0)  # As plotted
-    first_file = next(
-        pgc.sfc_path(sub, ses) for ses in pgc.SESSIONS for sub in pgc.SUBJECTS if pgc.sfc_path(sub, ses).exists()
-    )
+    first_file = next(pgc.sfc_path(sub, ses) for ses in SESSIONS for sub in SUBJECTS if pgc.sfc_path(sub, ses).exists())
     regions = pd.Index(pd.read_csv(first_file)["ROI_name"], name="Region")
 
     def matrix(values: np.ndarray) -> pd.DataFrame:
+        """Label a region matrix with the region names.
+
+        Args:
+            values: Square matrix in region order.
+
+        Returns:
+            Matrix with regions as index and columns.
+        """
         return pd.DataFrame(values, index=regions, columns=regions)
 
     return [
@@ -79,11 +94,7 @@ def figure_2() -> list[Block]:
     blocks = []
     for letter, features in EN_MODELS.items():
         is_slope = features == "t1_slope"
-        df = load_and_prepare(
-            RESULTS_DIR / f"{EN_ATLAS}_SFC_ROI_{features}_long_include_feature_importance.csv", is_slope
-        )
-        # Same selection as plot_roi_panel
-        top = df[df["perm_importance_mean"] > 0].sort_values("perm_importance_mean").tail(TOP_N).iloc[::-1]
+        top = top_features(load_and_prepare(feature_importance_csv(features), is_slope)).iloc[::-1]
         region = top["feature"].str.replace(r"_(1|slope)$", "", regex=True) if is_slope else top["feature"]
         table = pd.DataFrame({
             "Rank": range(1, len(top) + 1),
@@ -116,20 +127,15 @@ def figure_3() -> list[Block]:
         )
     ]
 
-    lme = pd.read_csv(pse.LME_CSV)
     for letter, (model, (title, *_)) in zip("BC", pse.OUTCOMES.items(), strict=True):
-        df = lme[(lme["model"] == model) & lme["network"].isin(pse.NETWORK_MAP) & lme["atlas"].isin(pse.ATLAS_STYLE)]
-        df = df.assign(network=df["network"].map(pse.NETWORK_MAP))
-        df = df.assign(order=df["network"].map(pse.NETWORKS.index)).sort_values(["order", "atlas"])  # Figure order
-        table = pd.DataFrame({
-            "Network": df["network"].map(NETWORK_NAMES),
-            "Parcellation": df["atlas"].map(PARCELLATION_LABELS),
-            "Standardized β": df["coef"],
-            "95% CI lower": df["ci_lo"],
-            "95% CI upper": df["ci_hi"],
-            "p (uncorrected)": df["p_value"],
-            "p (FDR-corrected)": df["p_fdr"],
-        })
+        stats = pse.load_stats(pse.LME_CSV, model)
+        rows = [  # Figure order
+            (NETWORK_NAMES[network], PARCELLATION_LABELS[atlas], *stats[atlas][network])
+            for network in pse.NETWORKS
+            for atlas in stats
+            if network in stats[atlas]
+        ]
+        table = pd.DataFrame(rows, columns=LME_COLUMNS)
         blocks.append((f"Panel {letter}: {title.split(')', 1)[1].strip()}", table, False))
     return blocks
 

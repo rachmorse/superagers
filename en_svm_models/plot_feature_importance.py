@@ -244,6 +244,18 @@ def load_and_prepare(csv_path: Path, is_slope_model: bool = False) -> pd.DataFra
     return df
 
 
+def top_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Select the TOP_N features with positive permutation importance.
+
+    Args:
+        df: Prepared DataFrame from `load_and_prepare`.
+
+    Returns:
+        Top features, least important first.
+    """
+    return df[df["perm_importance_mean"] > 0].sort_values("perm_importance_mean").tail(TOP_N)
+
+
 def _network_legend_handles(present_networks: Iterable[str]) -> List[mpatches.Patch]:
     """Build Patch handles for the network color legend.
 
@@ -272,12 +284,7 @@ def plot_roi_panel(ax: plt.Axes, df: pd.DataFrame, panel_label: str, is_slope_mo
         panel_label: Panel label string (e.g., "A" or "B").
         is_slope_model: If True, apply hatching to slope features.
     """
-    top20 = (
-        df[df["perm_importance_mean"] > 0]
-        .sort_values("perm_importance_mean", ascending=True)
-        .tail(TOP_N)
-        .reset_index(drop=True)
-    )
+    top20 = top_features(df).reset_index(drop=True)
 
     spacing = 0.65  # <1 compresses vertical gap between bars
     bar_h = 0.45
