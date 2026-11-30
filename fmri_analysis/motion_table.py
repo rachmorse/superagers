@@ -8,9 +8,11 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analyses"))
-from demographics_table import DATA_DIR, P_FLOOR, SESSIONS, load_data, summary_row
+from demographics_table import SECTIONS, format_p_value, load_data, split_groups, summary_row
 
-from config import FRAMEWISE_DISPL, cohort_from_id, resting_native_dir
+from config import DATA_DIR, FRAMEWISE_DISPL, SESSIONS, cohort_from_id, resting_native_dir
+
+OUTPUT_CSV = DATA_DIR / "motion_table.csv"
 
 # Rows per timepoint: (label, column stem)
 MOTION_ROWS = [
@@ -25,7 +27,7 @@ def native_t1_dir(sub: str, ses: str) -> Path:
 
     Args:
         sub: Cleaned subject ID.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
 
     Returns:
         Folder holding framewise_displ.txt and the scrubbing JSON.
@@ -38,7 +40,7 @@ def motion(sub: str, ses: str) -> tuple[float, float]:
 
     Args:
         sub: Cleaned subject ID.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
 
     Returns:
         Mean FD (mm) and percentage of volumes scrubbed.
@@ -56,7 +58,8 @@ def load_motion_data() -> pd.DataFrame:
         Per-subject table from load_data with mean_fd and pct_scrubbed _1/_2 columns.
     """
     df = load_data()
-    for tp, ses in SESSIONS.items():
+    for ses in SESSIONS:
+        tp = ses[-1]
         df[f"mean_fd_{tp}"], df[f"pct_scrubbed_{tp}"] = zip(*[motion(s, ses) for s in df.index])
     return df
 
@@ -68,27 +71,27 @@ def build_table(df: pd.DataFrame) -> pd.DataFrame:
         df: Per-subject table from load_motion_data.
 
     Returns:
-        Table with whole cohort and group columns (n in headers), and p-values.
+        Table with whole cohort and group columns (n in headers) and p-values.
     """
-    groups = {
-        "Whole cohort": df,
-        "Non-superager": df[df["group"] == "Non-superager"],
-        "Superager": df[df["group"] == "Superager"],
-    }
+    groups = split_groups(df)
     rows = []
-    for tp, section in [("1", "Baseline"), ("2", "Follow-up")]:
+    for tp, section in SECTIONS.items():
         rows.append({"Variable": section})
         rows += [summary_row(groups, label, f"{stem}_{tp}", "sd", True) for label, stem in MOTION_ROWS]
 
     table = pd.DataFrame(rows)[["Variable", *groups, "p_value"]]
-    table["p_value"] = table["p_value"].map(lambda p: "" if pd.isna(p) else "<0.0001" if p < P_FLOOR else f"{p:.4f}")
+    table["p_value"] = table["p_value"].map(format_p_value)
     headers = {g: f"{GROUP_LABELS[g]} (n={len(d)})" for g, d in groups.items()}
     return table.fillna("").rename(columns={**headers, "p_value": "p-value"})
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Build, print, and save the head motion table."""
     table = build_table(load_motion_data())
     print(table.to_string(index=False))
-    out = DATA_DIR / "motion_table.csv"
-    table.to_csv(out, index=False)
-    print(f"\nSaved to {out}")
+    table.to_csv(OUTPUT_CSV, index=False)
+    print(f"\nSaved to {OUTPUT_CSV}")
+
+
+if __name__ == "__main__":
+    main()

@@ -7,7 +7,7 @@ from typing import Dict
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import pandas as pd
-from demographics_table import analysis_ids, clean_id
+from demographics_table import ANALYSIS_IDS, clean_id
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import SUPERAGER_CSV
@@ -29,7 +29,7 @@ def compute_ns() -> Dict[str, int]:
         Counts keyed by box.
     """
     sup = pd.read_csv(SUPERAGER_CSV)
-    sup = sup[sup["id"].map(clean_id).isin(analysis_ids(sup))]
+    sup = sup[sup["id"].map(clean_id).isin(ANALYSIS_IDS)]
     bl_sa, bl_no = sup[sup["superager_tp1"] == 1], sup[sup["superager_tp1"] == 0]
     return {
         "total": len(sup),
