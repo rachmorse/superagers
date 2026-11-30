@@ -2,9 +2,9 @@
 
 Every data and software path the pipeline uses is defined here. Scripts only build per-subject file names from them.
 
-ATLAS and TEST_SUBJECT are set at the top of each run_*_pipeline.py script which passes them to the scripts it runs.
-The defaults here are only used when a script is run on its own (e.g. fmri_analysis/01_extract_subjects_timeseries.py
-instead of run_fmri_pipeline.py).
+ATLAS, TEST_SUBJECT, and DEBUG are set at the top of each run_*_pipeline.py script which passes them to the scripts it
+runs. The defaults here are only used when a script is run on its own
+(e.g., fmri_analysis/01_extract_subjects_timeseries.py instead of run_fmri_pipeline.py).
 """
 
 import os
@@ -82,8 +82,9 @@ TRACTOGRAM_DIRS: Dict[str, Path] = {
 # Outputs: unsuffixed folders are the original run, each atlas writes to its own suffixed folders
 ROOT = Path("/home/rachel/Desktop/schaefer_analysis")
 
-# Run logs: one subfolder per code folder (e.g., logs/fsaverage_masks)
-LOG_ROOT = Path(__file__).resolve().parent / "logs"
+# Logging
+LOG_ROOT = Path(__file__).resolve().parent / "logs"  # One subfolder per code folder (e.g., logs/fsaverage_masks)
+DEBUG: bool = os.environ.get("DEBUG") == "1"  # Show debug messages
 
 # Masks: per-subject files relative to MASK_ROOT / ses / subject (SHARED_MASK_ROOT for subcortical and transform files)
 # Subcortical masks and DWI registrations are atlas-independent, so all atlases reuse the ones in fsaverage

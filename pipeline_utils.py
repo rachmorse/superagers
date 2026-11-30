@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from config import ATLAS
+from log_utils import run_log_path, setup_logging
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def run_script(script_path: Path, log_path: Path) -> Tuple[int, str]:
     """
     if not script_path.exists():
         msg = f"Script not found: {script_path}"
-        print(msg)
+        logger.error(msg)
         return 1, msg
 
     print(f"Running {script_path.name}...")
@@ -48,7 +49,7 @@ def run_script(script_path: Path, log_path: Path) -> Tuple[int, str]:
     if result.returncode == 0:
         print(f"Successfully completed {script_path.name}")
     else:
-        print(f"{script_path.name} failed with exit code {result.returncode}")
+        logger.error(f"{script_path.name} failed with exit code {result.returncode}")
 
     print("-" * 30)
     return result.returncode, script_path.name
@@ -157,6 +158,7 @@ def run_pipeline(
     log_name: str,
     stop_on_failure: bool,
     summary: bool = False,
+    debug: bool = False,
 ) -> None:
     """Run each step script of a pipeline in order and print the failures and total time.
 
@@ -166,19 +168,23 @@ def run_pipeline(
         atlas: Atlas the run uses.
         test_subject: Subject to run alone, or None for all subjects.
         name: Pipeline name for the start message (e.g., "fMRI").
-        log_name: Log file name part (e.g., "fmri" for nohup_fmri_<atlas>_<date>.out).
+        log_name: Start of the log file name (e.g., "fmri").
         stop_on_failure: Stop at the first failed script if True.
         summary: Print the recorded subject counts at the end and add them to the log if True.
+        debug: Show debug messages from the step scripts if True.
     """
-    # Make the step scripts use the ATLAS and TEST_SUBJECT set in the pipeline script
+    setup_logging(debug=debug)
+
+    # Make the step scripts use the ATLAS, TEST_SUBJECT, and DEBUG set in the pipeline script
     os.environ["ATLAS"] = atlas
+    os.environ["DEBUG"] = "1" if debug else "0"
     if test_subject:
         os.environ["TEST_SUBJECT"] = test_subject
     else:
         os.environ.pop("TEST_SUBJECT", None)
 
     base_dir = Path(pipeline_script).resolve().parent
-    log_path = base_dir / f"nohup_{log_name}_{atlas}_{datetime.date.today():%Y%m%d}.out"
+    log_path = run_log_path(pipeline_script, log_name, atlas, test_subject)
 
     # Clear results from any previous run so the summary only covers this one
     if summary:
@@ -186,6 +192,7 @@ def run_pipeline(
 
     start_time = datetime.datetime.now()
     print(f"Starting {atlas} {name} pipeline at {start_time}" + (f" for {test_subject} only" if test_subject else ""))
+    print(f"Log: {log_path}")
 
     failures: List[str] = []
     for script in scripts:

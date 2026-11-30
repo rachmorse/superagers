@@ -15,7 +15,7 @@ Install the dependencies with `poetry install`, then activate the environment wi
 
 `log_utils.py` holds the shared logging setup.
 
-Set the atlas (`ATLAS`, Schaefer 200 or 400) and an optional single subject (`TEST_SUBJECT`) at the top of each `run_*_pipeline.py` script or at the top of standalone scripts such as `generate_structural_matrices.py`.
+Set the atlas (`ATLAS`, Schaefer 200 or 400), an optional single subject (`TEST_SUBJECT`), and debug messages (`DEBUG`) at the top of each `run_*_pipeline.py` script or at the top of standalone scripts such as `generate_structural_matrices.py`.
 
 ## License
 The code is available under the MIT License, allowing others to reuse and adapt it with appropriate credit.
