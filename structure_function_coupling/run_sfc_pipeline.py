@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Run the structure-function coupling pipeline: split the group matrices per subject, then compute coupling."""
+"""Run the structure-function coupling pipeline: split the group matrices per subject and compute coupling."""
 
-import datetime
-import os
 import sys
 from pathlib import Path
 from typing import List, Literal, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline_utils import run_script
+from pipeline_utils import run_pipeline
 
 ATLAS: Literal["schaefer200", "schaefer400"] = "schaefer200"
-TEST_SUBJECT: Optional[str] = None  # e.g. "sub-1014" to run only that subject
+TEST_SUBJECT: Optional[str] = None  # Run only this subject (e.g., "sub-1014")
 
 SCRIPTS: List[str] = [
     "01_convert_to_individual_matrix.py",
@@ -20,44 +18,16 @@ SCRIPTS: List[str] = [
 
 
 def main() -> None:
-    """Run each coupling script in order, stopping at the first failure."""
-    # Make the scripts below use the ATLAS and TEST_SUBJECT set at the top
-    os.environ["ATLAS"] = ATLAS
-    if TEST_SUBJECT:
-        os.environ["TEST_SUBJECT"] = TEST_SUBJECT
-    else:
-        os.environ.pop("TEST_SUBJECT", None)
-
-    base_dir = Path(__file__).resolve().parent
-    log_path = base_dir / f"nohup_sfc_{ATLAS}_{datetime.date.today():%Y%m%d}.out"
-
-    start_time = datetime.datetime.now()
-    print(
-        f"Starting {ATLAS} structure-function coupling pipeline at {start_time}"
-        + (f" for {TEST_SUBJECT} only" if TEST_SUBJECT else "")
+    """Run each coupling script in order and stop at the first failure."""
+    run_pipeline(
+        __file__,
+        SCRIPTS,
+        atlas=ATLAS,
+        test_subject=TEST_SUBJECT,
+        name="structure-function coupling",
+        log_name="sfc",
+        stop_on_failure=True,  # Coupling needs the individual matrices
     )
-
-    failures: List[str] = []
-    for script in SCRIPTS:
-        exit_code, name = run_script(base_dir / script, log_path)
-        if exit_code != 0:
-            failures.append(f"{name} (exit {exit_code})")
-            # Coupling needs the individual matrices so stop here
-            break
-
-    if failures:
-        print("Completed with failures:")
-        for item in failures:
-            print(f"  - {item}")
-    else:
-        print("All scripts completed successfully.")
-
-    end_time = datetime.datetime.now()
-    elapsed = end_time - start_time
-    hours = elapsed.total_seconds() / 3600
-
-    print(f"Completed at {end_time}")
-    print(f"Total time: {hours:.2f} hours")
 
 
 if __name__ == "__main__":

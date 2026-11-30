@@ -1,15 +1,17 @@
 """Helpers shared by the pipeline scripts.
 
-The run_*_pipeline.py scripts run each step script with run_script. Each step script records its success/failure
+The run_*_pipeline.py scripts run their step scripts with run_pipeline. Each step script records its success/failure
 counts per cohort and session, and the run_*_pipeline.py script prints them as one summary at the end of the run.
 """
 
+import datetime
 import json
 import logging
+import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from config import ATLAS
 
@@ -34,6 +36,7 @@ def run_script(script_path: Path, log_path: Path) -> Tuple[int, str]:
     print(f"Running {script_path.name}...")
     with log_path.open("a") as log_file:
         log_file.write(f"=== START {script_path.name} ===\n")
+        log_file.flush()  # Write the START line before the script's output
         result = subprocess.run(
             [sys.executable, "-u", str(script_path)],
             stdout=log_file,
@@ -56,7 +59,7 @@ def run_step(cmd: List[str], description: str) -> None:
 
     Args:
         cmd: Command to run.
-        description: What the command does, for the error message (e.g. "in mri_binarize").
+        description: What the command does, for the error message (e.g., "in mri_binarize").
 
     Raises:
         subprocess.CalledProcessError: If the command fails.
@@ -92,7 +95,7 @@ def record_summary(
         session: Session processed.
         n_successful: Number of subjects processed successfully.
         failed: IDs of subjects that failed.
-        step: Optional sub-step label (e.g. DWI or BOLD).
+        step: Optional sub-step label (e.g., DWI or BOLD).
     """
     entry = {
         "script": Path(script).name,
@@ -142,3 +145,71 @@ def format_summary(script: str, atlas: str) -> str:
     lines.append(f"\nTotal across all scripts: {total_successful} successful, {total_failed} failed")
     lines.append("=" * 60)
     return "\n".join(lines)
+
+
+def run_pipeline(
+    pipeline_script: str,
+    scripts: List[str],
+    *,
+    atlas: str,
+    test_subject: Optional[str],
+    name: str,
+    log_name: str,
+    stop_on_failure: bool,
+    summary: bool = False,
+) -> None:
+    """Run each step script of a pipeline in order and print the failures and total time.
+
+    Args:
+        pipeline_script: Path to the run_*_pipeline.py script (usually __file__).
+        scripts: Step scripts in the pipeline folder, in the order to run them.
+        atlas: Atlas the run uses.
+        test_subject: Subject to run alone, or None for all subjects.
+        name: Pipeline name for the start message (e.g., "fMRI").
+        log_name: Log file name part (e.g., "fmri" for nohup_fmri_<atlas>_<date>.out).
+        stop_on_failure: Stop at the first failed script if True.
+        summary: Print the recorded subject counts at the end and add them to the log if True.
+    """
+    # Make the step scripts use the ATLAS and TEST_SUBJECT set in the pipeline script
+    os.environ["ATLAS"] = atlas
+    if test_subject:
+        os.environ["TEST_SUBJECT"] = test_subject
+    else:
+        os.environ.pop("TEST_SUBJECT", None)
+
+    base_dir = Path(pipeline_script).resolve().parent
+    log_path = base_dir / f"nohup_{log_name}_{atlas}_{datetime.date.today():%Y%m%d}.out"
+
+    # Clear results from any previous run so the summary only covers this one
+    if summary:
+        summary_path(pipeline_script, atlas).unlink(missing_ok=True)
+
+    start_time = datetime.datetime.now()
+    print(f"Starting {atlas} {name} pipeline at {start_time}" + (f" for {test_subject} only" if test_subject else ""))
+
+    failures: List[str] = []
+    for script in scripts:
+        exit_code, script_name = run_script(base_dir / script, log_path)
+        if exit_code != 0:
+            failures.append(f"{script_name} (exit {exit_code})")
+            if stop_on_failure:
+                break
+
+    if failures:
+        print("Completed with failures:")
+        for item in failures:
+            print(f"  - {item}")
+    else:
+        print("All scripts completed successfully.")
+
+    # Print the summary and add it to the end of the log so it isn't buried in the per-subject output
+    if summary:
+        text = format_summary(pipeline_script, atlas)
+        print(text)
+        with log_path.open("a") as log_file:
+            log_file.write(text + "\n")
+
+    end_time = datetime.datetime.now()
+    hours = (end_time - start_time).total_seconds() / 3600
+    print(f"Completed at {end_time}")
+    print(f"Total time: {hours:.2f} hours")
