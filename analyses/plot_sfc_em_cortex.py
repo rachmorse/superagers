@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Figure 3: (A) SFC difference map displayed above LME results for both atlases (B, superager status; C, episodic memory)."""
+"""Figure 3: (A) SFC difference map displayed above LME results for both atlases (B is superager status and C is episodic memory)."""
 
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -12,7 +13,10 @@ from matplotlib.patches import Patch, Rectangle
 from matplotlib.ticker import MultipleLocator
 from matplotlib.transforms import blended_transform_factory
 
-LME_CSV = Path("/home/rachel/Desktop/data/lme_results.csv")  # Written by analyses.R
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import DATA_DIR
+
+LME_CSV = DATA_DIR / "lme_results.csv"  # Written by analyses.R
 MAIN_ATLAS: psd.Atlas = "schaefer200"  # panel A
 OUTPUT_PATH = Path(__file__).parent / "figures" / f"em_sfc_cortex_plot_{MAIN_ATLAS}.png"
 
@@ -82,14 +86,37 @@ def cell_style(p: float, p_fdr: float, color: str) -> dict[str, object]:
 
 
 def fmt_pfdr(p_fdr: float) -> str:
-    """Format pFDR for a cell."""
-    return "<0.001" if p_fdr < 0.001 else f"{p_fdr:.3f}"  # noqa: PLR2004
+    """Format pFDR for a cell.
+
+    Args:
+        p_fdr: FDR-corrected p-value.
+
+    Returns:
+        "<0.001" below 0.001, and three decimals otherwise.
+    """
+    return "<0.001" if p_fdr < 0.001 else f"{p_fdr:.3f}"
 
 
 def label_at(ax: plt.Axes, text: str, y: float, dx: float, **kw: object) -> None:
-    """Write text at a data y position, offset dx points left of the axis."""
-    ax.annotate(text, xy=(0, y), xycoords=("axes fraction", "data"), xytext=(dx, 0),
-                textcoords="offset points", va="center", annotation_clip=False, **kw)
+    """Write text at a data y position, offset dx points left of the axis.
+
+    Args:
+        ax: Axes to write on.
+        text: Text to write.
+        y: Position in data units.
+        dx: Offset in points from the left edge of the axis.
+        **kw: Text style passed to ax.annotate.
+    """
+    ax.annotate(
+        text,
+        xy=(0, y),
+        xycoords=("axes fraction", "data"),
+        xytext=(dx, 0),
+        textcoords="offset points",
+        va="center",
+        annotation_clip=False,
+        **kw,
+    )
 
 
 def plot_forest(
@@ -130,27 +157,66 @@ def plot_forest(
         for (atlas, (parcels, ls, offset)), cell_x in zip(ATLAS_STYLE.items(), cell_xs, strict=True):
             b, lo, hi, p, p_fdr = stats[atlas][net]
             y = i + offset
-            ax.plot([lo, hi], [y, y], color=color, lw=2.2, ls=ls, solid_capstyle="round",
-                    dash_capstyle="round", zorder=2)
+            ax.plot(
+                [lo, hi], [y, y], color=color, lw=2.2, ls=ls, solid_capstyle="round", dash_capstyle="round", zorder=2
+            )
             ax.plot(b, y, marker="o", ms=8, color=color, zorder=3)
             label_at(ax, parcels, y, parcel_dx, ha="right", fontsize=12, color=MUTED)
 
             style = cell_style(p, p_fdr, color)
-            ax.add_patch(Rectangle((cell_x, i - cell_h / 2), cell_wf, cell_h, transform=cell_tf,
-                                   facecolor=style["fill"], edgecolor=style["edge"],
-                                   lw=OUTLINE_LW, clip_on=False, zorder=2))
-            ax.text(cell_x + cell_wf / 2, i, fmt_pfdr(p_fdr), transform=cell_tf, ha="center",
-                    va="center", fontsize=13, color=style["text"], clip_on=False, zorder=3)
+            ax.add_patch(
+                Rectangle(
+                    (cell_x, i - cell_h / 2),
+                    cell_wf,
+                    cell_h,
+                    transform=cell_tf,
+                    facecolor=style["fill"],
+                    edgecolor=style["edge"],
+                    lw=OUTLINE_LW,
+                    clip_on=False,
+                    zorder=2,
+                )
+            )
+            ax.text(
+                cell_x + cell_wf / 2,
+                i,
+                fmt_pfdr(p_fdr),
+                transform=cell_tf,
+                ha="center",
+                va="center",
+                fontsize=13,
+                color=style["text"],
+                clip_on=False,
+                zorder=3,
+            )
 
     # Header rows
     head_y = -0.85
     label_at(ax, "SFC", head_y, network_dx, ha="right", fontsize=12, color=MUTED)
     label_at(ax, "Parcels", head_y, parcel_dx, ha="right", fontsize=12, color=MUTED)
     for (parcels, _, _), cell_x in zip(ATLAS_STYLE.values(), cell_xs, strict=True):
-        ax.text(cell_x + cell_wf / 2, head_y, parcels, transform=cell_tf, ha="center",
-                va="center", fontsize=12, color=MUTED, clip_on=False)
-    ax.text((cell_xs[0] + cell_xs[-1] + cell_wf) / 2, head_y - 0.4, "pFDR", transform=cell_tf,
-            ha="center", va="center", fontsize=12, color=MUTED, clip_on=False)
+        ax.text(
+            cell_x + cell_wf / 2,
+            head_y,
+            parcels,
+            transform=cell_tf,
+            ha="center",
+            va="center",
+            fontsize=12,
+            color=MUTED,
+            clip_on=False,
+        )
+    ax.text(
+        (cell_xs[0] + cell_xs[-1] + cell_wf) / 2,
+        head_y - 0.4,
+        "pFDR",
+        transform=cell_tf,
+        ha="center",
+        va="center",
+        fontsize=12,
+        color=MUTED,
+        clip_on=False,
+    )
 
     ax.set_ylim(len(NETWORKS) - 0.5, -0.5)  # First network on top
     ax.set_yticks([])
@@ -168,14 +234,35 @@ def add_legend(fig: plt.Figure) -> None:
     colors = [c for _, c, _, _ in OUTCOMES.values()]
 
     def swatches(p: float, p_fdr: float, cols: list[str]) -> tuple[Patch, ...]:
-        return tuple(Patch(facecolor=s["fill"], edgecolor=s["edge"], lw=OUTLINE_LW)
-                     for s in (cell_style(p, p_fdr, c) for c in cols))
+        """Build one legend swatch per panel color for a significance state.
+
+        Args:
+            p: Uncorrected p-value.
+            p_fdr: FDR-corrected p-value.
+            cols: Panel colors.
+
+        Returns:
+            Patches with each color's cell style.
+        """
+        return tuple(
+            Patch(facecolor=s["fill"], edgecolor=s["edge"], lw=OUTLINE_LW)
+            for s in (cell_style(p, p_fdr, c) for c in cols)
+        )
 
     handles = [swatches(0, 0, colors), swatches(0, 1, colors), swatches(1, 1, [MUTED])]
     labels = ["Significant after FDR correction", "Nominally significant", "Not significant"]
-    fig.legend(handles=handles, labels=labels, loc="lower center", ncol=3, frameon=False,
-               fontsize=13, handlelength=2.2, columnspacing=2.0, bbox_to_anchor=(0.5, 0.0),
-               handler_map={tuple: HandlerTuple(ndivide=None, pad=0.4)})
+    fig.legend(
+        handles=handles,
+        labels=labels,
+        loc="lower center",
+        ncol=3,
+        frameon=False,
+        fontsize=13,
+        handlelength=2.2,
+        columnspacing=2.0,
+        bbox_to_anchor=(0.5, 0.0),
+        handler_map={tuple: HandlerTuple(ndivide=None, pad=0.4)},
+    )
 
 
 def main() -> None:
@@ -190,7 +277,7 @@ def main() -> None:
     a_cbar_space = 0.52  # Colorbar plus its label
     a_to_bc_gap = 0.3  # Colorbar label to the B and C titles
 
-    # Panels B and C (bottom row); each is labels | forest | pFDR cells
+    # Panels B and C (bottom row). Each is labels | forest | pFDR cells
     bc_height = 5.8  # B and C titles to the legend
     bc_plot_bottom = 1.2  # Space under the plots for the x-axis and legend
     bc_plot_top = bc_height - 1.05  # Space over the plots for titles and headers
@@ -208,6 +295,13 @@ def main() -> None:
     fig = plt.figure(figsize=(fig_w, fig_h))
 
     def title_at(left: float, top: float, text: str) -> None:
+        """Write a panel title with its top left corner at (left, top) inches.
+
+        Args:
+            left: Distance from the figure's left edge in inches.
+            top: Distance from the figure's bottom edge in inches.
+            text: Panel title.
+        """
         fig.text(left / fig_w, top / fig_h, text, ha="left", va="top", fontsize=16, color=INK)
 
     # Panel A: brain row centered across the full width
@@ -215,14 +309,19 @@ def main() -> None:
     row_w = sum(w for w, _ in sizes) + psd.BRAIN_GAP * (len(sizes) - 1)
     psd.draw_brain_row(fig, images, sizes, (fig_w - row_w) / 2, brain_bottom)
     psd.add_colorbar(fig, fig_w / 2, brain_bottom - a_brain_to_cbar - 0.14)
-    title_at(margin, fig_h - 0.05,
-             "A)  Structure-function coupling difference between superagers and typical older adults")
+    title_at(
+        margin, fig_h - 0.05, "A)  Structure-function coupling difference between superagers and typical older adults"
+    )
 
     # Panels B and C side by side
     for k, (model, (title, color, xlim, xstep)) in enumerate(OUTCOMES.items()):
         panel_left = margin + k * (panel_w + panel_gap)
-        ax = fig.add_axes(((panel_left + label_w) / fig_w, bc_plot_bottom / fig_h, forest_w / fig_w,
-                           (bc_plot_top - bc_plot_bottom) / fig_h))
+        ax = fig.add_axes((
+            (panel_left + label_w) / fig_w,
+            bc_plot_bottom / fig_h,
+            forest_w / fig_w,
+            (bc_plot_top - bc_plot_bottom) / fig_h,
+        ))
         plot_forest(ax, load_stats(LME_CSV, model), color, xlim, xstep)
         title_at(panel_left, bc_height - 0.15, title)
 
