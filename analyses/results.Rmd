@@ -22,7 +22,7 @@ set_flextable_defaults(font.family = "Calibri", font.size = 9,
                        padding.top = 3, padding.bottom = 3,
                        border.color = "black")
 
-# Column alignment given as one letter per column (e.g. lrlr)
+# Column alignment given as one letter per column (e.g., lrlr)
 align_columns <- function(ft, spec) {
   key  <- c(l = "left", r = "right", c = "center")
   cols <- strsplit(spec, "")[[1]]
@@ -81,6 +81,13 @@ caption_title <- function(key, text) sprintf("**%s.** %s", ref(key), text)
 # Absolute path so images render in both HTML and Word
 FIG_DIR <- normalizePath("figures")
 
+# Figure files in FIG_DIR
+EN_IMPORTANCE_PNG <- paste0("feature_importance_brain_", MAIN_ATLAS, ".png")
+SFC_EM_PNG <- paste0("em_sfc_cortex_plot_", MAIN_ATLAS, ".png")
+FLOW_PNG <- "classification_flow_figure.png"
+EN_SVM_IMPORTANCE_PNG <- paste0("en_svm_importance_", MAIN_ATLAS, ".png")
+ATLAS_COMPARISON_PNG <- "sfc_diff_atlas_maps.png"
+
 # Title above any table or figure
 title_block <- function(title) cat("\n\n::: {.fig-title}\n", title, "\n:::\n\n", sep = "")
 
@@ -108,22 +115,24 @@ render_sectioned_table <- function(df, spec, title) {
 
 ### Formatting helpers ###
 
+# Fixed number of decimals
+f3 <- function(v) formatC(v, format = "f", digits = 3)
+f4 <- function(v) formatC(as.numeric(v), format = "f", digits = 4)
+
 # β coefficient
-fmt_b <- function(x) formatC(as.numeric(x$coef), format = "f", digits = 4)
+fmt_b <- function(x) f4(x$coef)
 
 # 95% CI as "lo to hi" for inline text
 fmt_ci_text <- function(x) {
   ci <- as.numeric(x$ci)
-  paste0(formatC(ci[1], format = "f", digits = 4), " to ",
-         formatC(ci[2], format = "f", digits = 4))
+  paste0(f4(ci[1]), " to ", f4(ci[2]))
 }
 
 # 95% CI as "lo-hi" for table cells
 fmt_ci_dash <- function(x) {
   ci <- as.numeric(x$ci)
   sep <- if (ci[2] < 0) "- " else "-"  # Space stops markdown turning "--" into an en dash
-  paste0(formatC(ci[1], format = "f", digits = 4), sep,
-         formatC(ci[2], format = "f", digits = 4))
+  paste0(f4(ci[1]), sep, f4(ci[2]))
 }
 
 # "Coef (lo-hi)" combined cell for tables
@@ -158,10 +167,10 @@ fmt_stats <- function(x) {
 }
 
 # Marginal / conditional R² from LME models
-fmt_r2m <- function(x) formatC(as.numeric(x$marginal_r2),    format = "f", digits = 4)
-fmt_r2c <- function(x) formatC(as.numeric(x$conditional_r2), format = "f", digits = 4)
+fmt_r2m <- function(x) f4(x$marginal_r2)
+fmt_r2c <- function(x) f4(x$conditional_r2)
 
-# Results for one model ("elastic_net", "linear_svm"), connectivity type ("SFC", "FC", "SC") and feature set ("t1", "t1_slope")
+# Results for one model ("elastic_net", "linear_svm"), connectivity type ("SFC", "FC", "SC"), and feature set ("t1", "t1_slope")
 en <- function(type, features, model = "elastic_net") {
   en_models[en_models$model == model & en_models$connectivity_type == type & en_models$features == features, ]
 }
@@ -171,7 +180,6 @@ agreement <- function(features) en_svm_agreement[en_svm_agreement$features == fe
 
 # Inline stats for one elastic net model
 fmt_auc <- function(x) {
-  f3 <- function(v) formatC(v, format = "f", digits = 3)
   paste0("AUC=", f3(x$auc), ", 95% CI ", f3(x$ci_low), " to ", f3(x$ci_high),
          ", p", fmt_p(x$p_value, 3), ", pFDR", fmt_p(x$p_fdr, 3))
 }
@@ -194,6 +202,7 @@ pct_sa <- round(as.numeric(demo_cell("N", "Superager")) / as.numeric(demo_cell("
 # Cohort n for figure legends
 cohort_n <- sprintf("n=%s participants (%s superagers and %s typical older adults)",
                     demo_cell("N", "Whole cohort"), demo_cell("N", "Superager"), demo_cell("N", "Non-superager"))
+
 ### Derived model stats ###
 
 # Main atlas results
@@ -234,7 +243,7 @@ demo <- demographics_table[demographics_table$Variable != "N", ]
 # Headings are the only rows with no data
 is_heading <- demo$`Whole cohort` == ""
 is_section <- is_heading & demo$Variable == demo$Section
-# Rows below a subsection heading (e.g. cognition) sit one level deeper
+# Rows below a subsection heading (e.g., cognition) sit one level deeper
 in_subsection <- ave(as.integer(is_heading & !is_section), demo$Section, FUN = cumsum) > 0
 level <- ifelse(demo$Section == "" | is_section, 0, ifelse(is_heading | !in_subsection, 1, 2))
 
@@ -262,7 +271,6 @@ RAVLT, Rey Auditory Verbal Learning Test; SD, standard deviation.
 ```{r table_en, results='asis'}
 CONNECTIVITY_LABELS <- c(SFC = "Structure-function coupling", FC = "Functional connectivity", SC = "Structural connectivity")
 FEATURE_LABELS <- c(t1 = "Baseline", t1_slope = "Baseline + annual change")
-f3 <- function(v) formatC(v, format = "f", digits = 3)
 
 # One data row per model ("elastic_net", "linear_svm")
 model_row <- function(type, features, model) {
@@ -295,7 +303,7 @@ Abbreviations: AUC, area under the curve; CI, confidence interval; FDR, false di
 
 ```{r figure-en-importance, results='asis'}
 fig_title("en_importance", "Structure-function coupling feature importance in elastic net models")
-single_figure(paste0("feature_importance_brain_", MAIN_ATLAS, ".png"), "80%")
+single_figure(EN_IMPORTANCE_PNG, "80%")
 ```
 
 ::: {.note}
@@ -309,7 +317,7 @@ We found analogous results using the Schaefer 400 parcellation. Superagers showe
 
 ```{r figure-sfc-em, results='asis'}
 fig_title("sfc_em", "Structure-function coupling, episodic memory, and superager status analyses")
-single_figure(paste0("em_sfc_cortex_plot_", MAIN_ATLAS, ".png"), "100%")
+single_figure(SFC_EM_PNG, "100%")
 ```
 
 ::: {.note}
@@ -335,15 +343,8 @@ lme_row <- function(region, model) {
   )
 }
 
-# Section header row (spans all columns via merge_at below)
+# Section header row (spans all columns via merge_h_range in render_lme_table)
 hdr_row <- function(label) {
-  list(Region = label, `Coefficient (95% CI)` = "",
-       `p-value` = "", pFDR = "",
-       `Marginal r²` = "", `Conditional r²` = "")
-}
-
-# Section type row (model description label, styled differently from hdr_row)
-type_row <- function(label) {
   list(Region = label, `Coefficient (95% CI)` = "",
        `p-value` = "", pFDR = "",
        `Marginal r²` = "", `Conditional r²` = "")
@@ -379,13 +380,13 @@ lme_section <- function(res_by_atlas, model, header, suffix = "") {
 lme_table <- function(res_by_atlas, change = FALSE) {
   if (change) {
     bind_rows(
-      type_row(type_labels[2]),
+      hdr_row(type_labels[2]),
       lme_section(res_by_atlas, "group_change", "Superager status", " × time"),
       lme_section(res_by_atlas, "memory_change", "Episodic memory", " × time")
     )
   } else {
     bind_rows(
-      type_row(type_labels[1]),
+      hdr_row(type_labels[1]),
       lme_section(res_by_atlas, "group", "Superager status"),
       lme_section(res_by_atlas, "memory", "Episodic memory")
     )
@@ -420,7 +421,7 @@ FDR, false discovery rate; SFC, structure-function coupling; SN, salience networ
 
 ```{r figure-flow, results='asis'}
 fig_title("flow", "Superager classification at baseline and follow-up")
-single_figure("classification_flow_figure.png", "80%")
+single_figure(FLOW_PNG, "80%")
 ```
 
 ::: {.note}
@@ -468,7 +469,7 @@ SFC feature importance was strongly correlated between the elastic net and linea
 
 ```{r figure-en-svm-importance, results='asis'}
 fig_title("en_svm_importance", "SFC feature importance in the elastic net and linear support vector machine models")
-single_figure(paste0("en_svm_importance_", MAIN_ATLAS, ".png"), "100%")
+single_figure(EN_SVM_IMPORTANCE_PNG, "100%")
 ```
 
 ::: {.note}
@@ -495,7 +496,7 @@ FDR, false discovery rate; SFC, structure-function coupling; SN, salience networ
 
 ```{r figure-atlas-comparison, results='asis'}
 fig_title("atlas_comparison", "Structure-function coupling difference between superagers and typical older adults in the Schaefer 200 and 400 parcellations")
-single_figure("sfc_diff_atlas_maps.png", "100%")
+single_figure(ATLAS_COMPARISON_PNG, "100%")
 ```
 
 ::: {.note}
