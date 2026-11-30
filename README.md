@@ -9,9 +9,11 @@ This repository provides details on the analyses for transparency. The dataset i
 Install the dependencies with `poetry install`, then activate the environment with `poetry shell`.
 
 ## Configuration
-`config.py` defines the data and software paths, the cohort, and other settings shared across the pipeline. Update its paths to your own data before running.
+`config.py` defines the data paths and other settings shared across the pipeline. 
 
-`pipeline_utils.py` holds helpers shared by the pipeline scripts, such as running commands and printing the end-of-run summary.
+`pipeline_utils.py` holds helpers shared by the pipeline scripts.
+
+`log_utils.py` holds the shared logging setup.
 
 Set the atlas (`ATLAS`, Schaefer 200 or 400) and an optional single subject (`TEST_SUBJECT`) at the top of each `run_*_pipeline.py` script or at the top of standalone scripts such as `generate_structural_matrices.py`.
 
