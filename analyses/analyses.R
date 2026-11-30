@@ -15,7 +15,18 @@ DATA_DIR <- "~/Documents/2023:2024/Data/Exported data"
 ATLASES <- c("schaefer200", "schaefer400")
 MAIN_ATLAS <- "schaefer200"  # Main analysis
 
-# SFC networks short name 
+# Files in DATA_DIR
+SUPERAGER_CSV <- "superager_clean.csv"
+DEMOGRAPHICS_CSV <- "demographics_table.csv"
+MOTION_CSV <- "motion_table.csv"
+EN_FEATURES_CSV <- paste0("en_features_table_", MAIN_ATLAS, ".csv")
+EN_MODELS_CSV <- paste0("en_model_results_", MAIN_ATLAS, ".csv")
+EN_SVM_AGREEMENT_CSV <- paste0("en_svm_feature_agreement_", MAIN_ATLAS, ".csv")
+SFC_DATA_CSV <- "all_sfc_data_%s_%s.csv"  # Session, atlas
+WEIGHTED_AVERAGES_CSV <- "weighted_global_roi_averages_%s.csv"  # Atlas
+LME_CSV <- "lme_results.csv"
+
+# SFC networks short name
 NETWORKS <- c(
   global = "sfc_weighted_mean",
   hmod = "sfc_hmod",
@@ -31,15 +42,18 @@ NETWORKS <- c(
 
 clean_id <- function(x) sub("^sub-", "", as.character(x))
 
+# Rename w1_x/w2_x to x_1/x_2
+suffix_timepoint <- function(x) gsub("^w([12])_(.*)$", "\\2_\\1", x)
+
 # Load source data
-raw_data <- read.csv(file.path(DATA_DIR, "superager_clean.csv"))
+raw_data <- read.csv(file.path(DATA_DIR, SUPERAGER_CSV))
 raw_data$id <- clean_id(raw_data$id)
-demographics_table <- read.csv(file.path(DATA_DIR, "demographics_table.csv"), check.names = FALSE)  # From demographics_table.py
-motion_table <- read.csv(file.path(DATA_DIR, "motion_table.csv"), check.names = FALSE, colClasses = "character")  # From fmri_analysis/motion_table.py
-en_features_path <- file.path(DATA_DIR, paste0("en_features_table_", MAIN_ATLAS, ".csv"))  # From elastic_net/make_top_features_table.py
+demographics_table <- read.csv(file.path(DATA_DIR, DEMOGRAPHICS_CSV), check.names = FALSE)
+motion_table <- read.csv(file.path(DATA_DIR, MOTION_CSV), check.names = FALSE, colClasses = "character")
+en_features_path <- file.path(DATA_DIR, EN_FEATURES_CSV)
 en_features_table <- if (file.exists(en_features_path)) read.csv(en_features_path, check.names = FALSE, colClasses = "character")  # NULL until generated
-en_models <- read.csv(file.path(DATA_DIR, paste0("en_model_results_", MAIN_ATLAS, ".csv")))  # From elastic_net/summarize_models.py
-en_svm_agreement <- read.csv(file.path(DATA_DIR, paste0("en_svm_feature_agreement_", MAIN_ATLAS, ".csv")))  # From elastic_net/plot_en_svm_importance.py
+en_models <- read.csv(file.path(DATA_DIR, EN_MODELS_CSV))
+en_svm_agreement <- read.csv(file.path(DATA_DIR, EN_SVM_AGREEMENT_CSV))
 
 # Calculate annual change for SFC variables
 calc_annual_change <- function(data, vars) {
@@ -56,16 +70,17 @@ calc_annual_change <- function(data, vars) {
 
 # Build the long analysis df for one atlas
 load_atlas_data <- function(raw_data, atlas) {
-  read_atlas_csv <- function(prefix) read.csv(file.path(DATA_DIR, paste0(prefix, atlas, ".csv")))
-
-  # Harmonize IDs 
-  sfc_data_1 <- read_atlas_csv("all_sfc_data_ses-01_") %>% rename(id = X) %>% mutate(id = clean_id(id))
-  sfc_data_2 <- read_atlas_csv("all_sfc_data_ses-02_") %>% rename(id = X) %>% mutate(id = clean_id(id))
-  weighted <- read_atlas_csv("weighted_global_roi_averages_") %>%
+  # Harmonize IDs
+  read_sfc <- function(ses) {
+    read.csv(file.path(DATA_DIR, sprintf(SFC_DATA_CSV, ses, atlas))) %>% rename(id = X) %>% mutate(id = clean_id(id))
+  }
+  sfc_data_1 <- read_sfc("ses-01")
+  sfc_data_2 <- read_sfc("ses-02")
+  weighted <- read.csv(file.path(DATA_DIR, sprintf(WEIGHTED_AVERAGES_CSV, atlas))) %>%
     rename(id = subject_id) %>%
     mutate(id = clean_id(id)) %>%
     # Normalize weighted names to <variable>_<timepoint>
-    rename_with(~ gsub("^w([12])_(.*)$", "\\2_\\1", .x)) %>%
+    rename_with(suffix_timepoint) %>%
     rename_with(~ gsub("^(.*)_tp([12])_(.*)$", "\\1_\\3_\\2", .x))
 
   # Cohort inclusion: present in all files + complete key weighted summaries at both timepoints
@@ -99,26 +114,23 @@ load_atlas_data <- function(raw_data, atlas) {
   # Keep only SFC ROI cols not already supplied by weighted
   sfc_cols_keep <- setdiff(setdiff(names(sfc_data_1), "id"), weighted_base_cols)
 
-  sfc1_wide <- sfc_data_1 %>%
-    filter(id %in% analysis_ids) %>%
-    dplyr::select(id, all_of(sfc_cols_keep)) %>%
-    rename_with(~ paste0(.x, "_1"), -id)
-
-  sfc2_wide <- sfc_data_2 %>%
-    filter(id %in% analysis_ids) %>%
-    dplyr::select(id, all_of(sfc_cols_keep)) %>%
-    rename_with(~ paste0(.x, "_2"), -id)
+  # SFC ROI cols for one timepoint with a _1/_2 suffix
+  sfc_wide <- function(sfc_data, tp) {
+    sfc_data %>%
+      filter(id %in% analysis_ids) %>%
+      dplyr::select(id, all_of(sfc_cols_keep)) %>%
+      rename_with(~ paste0(.x, "_", tp), -id)
+  }
 
   base_wide <- raw_data %>%
     filter(id %in% analysis_ids) %>%
-    rename_with(~ sub("^w1_(.*)$", "\\1_1", .x), starts_with("w1_")) %>%
-    rename_with(~ sub("^w2_(.*)$", "\\1_2", .x), starts_with("w2_"))
+    rename_with(suffix_timepoint)
 
   data_wide <- base_wide %>%
     dplyr::select(-any_of(weighted_cols)) %>%
     left_join(weighted %>% filter(id %in% analysis_ids), by = "id") %>%
-    left_join(sfc1_wide, by = "id") %>%
-    left_join(sfc2_wide, by = "id") %>%
+    left_join(sfc_wide(sfc_data_1, 1), by = "id") %>%
+    left_join(sfc_wide(sfc_data_2, 2), by = "id") %>%
     calc_annual_change(NETWORKS)
 
   # Build master long df, keeping baseline age as a covariate
@@ -136,7 +148,7 @@ load_atlas_data <- function(raw_data, atlas) {
     left_join(data_wide %>% dplyr::select(id, age_1), by = "id")
 }
 
-# Plot variable distributions (categorical bar chart; numeric binned bar chart)
+# Plot variable distributions (bar chart for categorical, binned bar chart for numeric)
 plot_bar_distributions <- function(df, vars, bins = 20) {
   missing_vars <- setdiff(vars, names(df))
   vars_present <- intersect(vars, names(df))
@@ -172,7 +184,7 @@ plot_bar_distributions <- function(df, vars, bins = 20) {
 
 # Variables used in the models/plots in this script (for quick distribution checks)
 distribution_vars <- unique(c(
-  "YoE", "age", "delayed_recall_raw", "ravlt_total", "sfc_weighted_mean", 
+  "YoE", "age", "delayed_recall_raw", "ravlt_total", "sfc_weighted_mean",
   "sfc_hmod", "sfc_sensory", "sfc_dmn", "sfc_salience"
 ))
 
@@ -189,7 +201,7 @@ distribution_plot_results <- plot_bar_distributions(
 # Descriptive stats #
 #####################
 
-# Cohort summary table 
+# Cohort summary table
 print(demographics_table)
 
 ##############
@@ -199,14 +211,14 @@ print(demographics_table)
 # Add a function for getting the stats from LME models
 get_mixed_effects_stats <- function(formula, data, vars_priority) {
   # Fit the mixed-effects model
-  model <- lmer(formula, data = data, REML = FALSE) # uses Full Maximum Likelihood 
+  model <- lmer(formula, data = data, REML = FALSE) # Uses full maximum likelihood
   summary_model <- summary(model)
   coefficients <- summary_model$coefficients
   anova_results <- anova(model) # Get ANOVA results for p-values
-  
+
   # Initialize the variable index
   variable_index <- NULL
-  
+
   # Check for each variable in priority order and break on the first match
   for (var in vars_priority) {
     if (var %in% rownames(coefficients)) {
@@ -214,27 +226,27 @@ get_mixed_effects_stats <- function(formula, data, vars_priority) {
       break
     }
   }
-  
+
   # Check if a relevant variable was found
   if (is.null(variable_index)) {
     stop("None of the priority variables are in the model.")
   }
-  
+
   coef <- coefficients[variable_index, 1]
   ci <- confint(model, parm = rownames(coefficients)[variable_index])
-  
+
   # Extract p-value from ANOVA table
-  # Factor terms appear as e.g. "factor(x)1" in the coefficient table but
-  # "factor(x)" in the ANOVA table — strip the level suffix after each ")"
+  # Factor terms appear as "factor(x)1" in the coefficient table but "factor(x)" in the ANOVA table.
+  # Strip the level suffix after each ")"
   coef_name  <- rownames(coefficients)[variable_index]
   anova_name <- gsub("\\)([^:]*)", ")", coef_name)
   p_value <- anova_results[which(rownames(anova_results) == anova_name), "Pr(>F)"]
-  
+
   # Compute marginal and conditional R²
   r2_vals <- r.squaredGLMM(model)
   marginal_r2 <- r2_vals[1]       # Variance explained by fixed effects only
   conditional_r2 <- r2_vals[2]    # Variance explained by fixed + random effects
-  
+
   return(list(
     coef = coef,
     ci = ci,
@@ -244,7 +256,7 @@ get_mixed_effects_stats <- function(formula, data, vars_priority) {
   ))
 }
 
-# Formula and term of interest per model type; {sfc} is replaced by each network column
+# Formula and term of interest per model type. {sfc} is replaced by each network column
 MODEL_SPECS <- list(
   # SFC by superager status
   group = list(
@@ -272,7 +284,7 @@ FDR_FAMILIES <- list(
   network = c("dmn", "control", "salience")
 )
 
-# Fit every model type x network for one atlas, with FDR within each family per model type
+# Fit every model type x network for one atlas. FDR is within each family per model type
 fit_lme_models <- function(data_long) {
   lapply(MODEL_SPECS, function(spec) {
     fits <- lapply(NETWORKS, function(sfc) {
@@ -312,4 +324,4 @@ for (atlas in ATLASES) {
 
 # For plot_sfc_em_cortex.py save the summary table
 lme_summary <- bind_rows(lapply(ATLASES, function(a) mutate(summarise_lme(lme_results[[a]]), atlas = a, .before = 1)))
-write.csv(lme_summary, file.path(DATA_DIR, "lme_results.csv"), row.names = FALSE)
+write.csv(lme_summary, file.path(DATA_DIR, LME_CSV), row.names = FALSE)
