@@ -14,10 +14,10 @@ from matplotlib.colors import ListedColormap
 from matplotlib.image import imread
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import ML_ATLAS, ML_MODEL_PREFIXES, ML_RESULT_FILE, ML_RESULTS_DIR
+from config import ML_ATLAS, ML_MODEL_PREFIXES, ML_RESULT_FILE, ML_RESULTS_DIR, SUBCORTICAL_NAME_MAP
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analyses"))
-from plot_sfc_difference import SUBCORTICAL_NAME_MAP, crop_colorbar, trim_whitespace
+from plot_sfc_difference import crop_colorbar, trim_whitespace
 
 OUTPUT_PATH = Path(__file__).resolve().parents[1] / "analyses" / "figures" / f"feature_importance_brain_{ML_ATLAS}.png"
 TOP_N = 20  # Bars per panel
@@ -352,11 +352,15 @@ def render_brain_images(temp_path: Path) -> List[np.ndarray]:
                 break
 
     cort_kw = dict(
-        data=cortical_data, atlas=ML_ATLAS,
-        vminmax=[VMIN, VMAX], cmap=cmap,
-        bmesh="midthickness", figsize=(600, 600),
-        style=STYLE, display_type="object",
-    )  # fmt: skip
+        data=cortical_data,
+        atlas=ML_ATLAS,
+        vminmax=[VMIN, VMAX],
+        cmap=cmap,
+        bmesh="midthickness",
+        figsize=(600, 600),
+        style=STYLE,
+        display_type="object",
+    )
 
     arrs = []
     for view in ["left_lateral", "superior", "right_lateral"]:
@@ -371,13 +375,18 @@ def render_brain_images(temp_path: Path) -> List[np.ndarray]:
     png = temp_path / "subcort_superior.png"
     print("  Rendering subcortical (superior)…")
     yab.plot_subcortical(
-        views=["superior"], export_path=str(png),
-        data=subcortical_data, atlas="aseg",
-        vminmax=[VMIN, VMAX], cmap=cmap,
-        figsize=(600, 600), style=STYLE,
-        bmesh_color="lightgray", bmesh_alpha=0.15,
+        views=["superior"],
+        export_path=str(png),
+        data=subcortical_data,
+        atlas="aseg",
+        vminmax=[VMIN, VMAX],
+        cmap=cmap,
+        figsize=(600, 600),
+        style=STYLE,
+        bmesh_color="lightgray",
+        bmesh_alpha=0.15,
         display_type="object",
-    )  # fmt: skip
+    )
     arrs.append(trim_whitespace(crop_colorbar(imread(str(png)))))
 
     return arrs
@@ -427,11 +436,18 @@ def main() -> None:
     # Shared network legend as a two-row strip above the figure
     net_handles = _network_legend_handles(list(NETWORK_COLORS.keys()))
     leg = fig.legend(
-        handles=net_handles, loc="upper center", ncol=4,
-        fontsize=9, framealpha=0.9, title=None,
-        handlelength=1, handleheight=0.8, columnspacing=0.8,
-        bbox_to_anchor=(0.55, 1.06), bbox_transform=fig.transFigure,
-    )  # fmt: skip
+        handles=net_handles,
+        loc="upper center",
+        ncol=4,
+        fontsize=9,
+        framealpha=0.9,
+        title=None,
+        handlelength=1,
+        handleheight=0.8,
+        columnspacing=0.8,
+        bbox_to_anchor=(0.55, 1.06),
+        bbox_transform=fig.transFigure,
+    )
     leg.set_title("Networks", prop={"size": 10, "weight": "bold"})
     leg.get_title().set_horizontalalignment("left")
 

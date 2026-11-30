@@ -32,6 +32,12 @@ SUBCORTICAL_ASEG_CODES: Dict[str, Tuple[int, int]] = {
     "Thalamus": (10, 49),
 }
 N_ROIS = N_PARCELS + 2 * len(SUBCORTICAL_ASEG_CODES)
+# Translate each subcortical region name into its yabplot aseg name (e.g., "left accumbens" -> "Left-Accumbens-area")
+SUBCORTICAL_NAME_MAP = {
+    f"{side.lower()} {name.lower()}": f"{side}-{name}" + ("-area" if name == "Accumbens" else "")
+    for side in ("Left", "Right")
+    for name in SUBCORTICAL_ASEG_CODES
+}
 
 # Cohort
 DATA_DIR = Path("/home/rachel/Desktop/data")
