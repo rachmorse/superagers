@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from config import ATLAS
 from log_utils import run_log_path, setup_logging
@@ -24,7 +24,7 @@ def run_script(script_path: Path, log_path: Path) -> Tuple[int, str]:
 
     Args:
         script_path: Path to the script to run.
-        log_path: Path to the log file to append output.
+        log_path: Path to the log file to append output to.
 
     Returns:
         The script's exit code (1 if the script was not found) and its name or error message.
@@ -55,21 +55,26 @@ def run_script(script_path: Path, log_path: Path) -> Tuple[int, str]:
     return result.returncode, script_path.name
 
 
+class StepError(Exception):
+    """A command run by run_step failed. The message holds the step description and the command's error output."""
+
+
 def run_step(cmd: List[str], description: str) -> None:
-    """Run a command, logging its error output if it fails.
+    """Run a command and raise StepError with its error output if it fails.
+
+    The caller logs the error because it knows the subject and session.
 
     Args:
         cmd: Command to run.
         description: What the command does, for the error message (e.g., "in mri_binarize").
 
     Raises:
-        subprocess.CalledProcessError: If the command fails.
+        StepError: If the command fails.
     """
     try:
         subprocess.run(cmd, check=True, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     except subprocess.CalledProcessError as e:
-        logger.error(f"Error {description}: {e.stderr}")
-        raise
+        raise StepError(f"{description}: {e.stderr.strip()}") from e
 
 
 def summary_path(script: str, atlas: str) -> Path:
@@ -85,10 +90,38 @@ def summary_path(script: str, atlas: str) -> Path:
     return Path(script).resolve().parent / "pipeline_summaries" / f"pipeline_summary_{atlas}.jsonl"
 
 
+def summary_entry(
+    script: str, cohort: str, session: str, n_successful: int, failed: List[str], *, step: str = ""
+) -> Dict[str, Any]:
+    """Build the success/failure counts for one cohort and session of a script.
+
+    Args:
+        script: Path to the script reporting the results (usually __file__).
+        cohort: Cohort processed.
+        session: Session processed.
+        n_successful: Number of subjects processed successfully.
+        failed: IDs of subjects that failed.
+        step: Optional sub-step label (e.g., DWI or BOLD).
+
+    Returns:
+        The counts for one line of the summary.
+    """
+    return {
+        "script": Path(script).name,
+        "cohort": cohort,
+        "session": session,
+        "step": step,
+        "n_successful": n_successful,
+        "failed": list(failed),
+    }
+
+
 def record_summary(
     script: str, cohort: str, session: str, n_successful: int, failed: List[str], *, step: str = ""
 ) -> None:
-    """Record the success/failure counts for one cohort and session of a script.
+    """Record the success/failure counts for one cohort and session of a pipeline step script.
+
+    Standalone scripts keep their counts in memory with summary_entry instead.
 
     Args:
         script: Path to the script reporting the results (usually __file__).
@@ -98,14 +131,7 @@ def record_summary(
         failed: IDs of subjects that failed.
         step: Optional sub-step label (e.g., DWI or BOLD).
     """
-    entry = {
-        "script": Path(script).name,
-        "cohort": cohort,
-        "session": session,
-        "step": step,
-        "n_successful": n_successful,
-        "failed": list(failed),
-    }
+    entry = summary_entry(script, cohort, session, n_successful, failed, step=step)
     path = summary_path(script, ATLAS)
     path.parent.mkdir(exist_ok=True)
     with path.open("a") as f:
@@ -123,12 +149,25 @@ def format_summary(script: str, atlas: str) -> str:
         The summary text.
     """
     path = summary_path(script, atlas)
-    lines = ["", "=" * 60, f"PIPELINE SUMMARY ({atlas})", "=" * 60]
-    if not path.exists():
+    entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+    return summary_text(entries, atlas)
+
+
+def summary_text(entries: List[Dict[str, Any]], atlas: Optional[str]) -> str:
+    """Build the summary text from the success/failure counts.
+
+    Args:
+        entries: Counts from summary_entry, in the order to list them.
+        atlas: Atlas the run used (None if the script does not use one).
+
+    Returns:
+        The summary text.
+    """
+    lines = ["", "=" * 60, f"PIPELINE SUMMARY ({atlas})" if atlas else "PIPELINE SUMMARY", "=" * 60]
+    if not entries:
         lines.append("No results recorded (no subjects needed processing).")
         return "\n".join(lines)
 
-    entries = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     current_script = None
     total_successful = 0
     total_failed = 0
@@ -186,7 +225,7 @@ def run_pipeline(
     base_dir = Path(pipeline_script).resolve().parent
     log_path = run_log_path(pipeline_script, log_name, atlas, test_subject)
 
-    # Clear results from any previous run so the summary only covers this one
+    # Clear results from any previous run to keep the summary to this run
     if summary:
         summary_path(pipeline_script, atlas).unlink(missing_ok=True)
 
@@ -209,7 +248,7 @@ def run_pipeline(
     else:
         print("All scripts completed successfully.")
 
-    # Print the summary and add it to the end of the log so it isn't buried in the per-subject output
+    # Print the summary and add it to the end of the log to keep it from being buried in the per-subject output
     if summary:
         text = format_summary(pipeline_script, atlas)
         print(text)
