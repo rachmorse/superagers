@@ -19,7 +19,7 @@ SCRIPTS: List[str] = [
 
 
 def main() -> None:
-    """Run each fMRI script in order and stop at the first failure."""
+    """Run each fMRI script in order, stop at the first failure, and print the summary of all scripts."""
     run_pipeline(
         __file__,
         SCRIPTS,
@@ -29,6 +29,7 @@ def main() -> None:
         name="fMRI",
         log_name="fmri",
         stop_on_failure=True,  # Connectivity depends on the timeseries
+        summary=True,
     )
 
 

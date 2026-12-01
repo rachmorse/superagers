@@ -1,5 +1,6 @@
 """Extract ROI timeseries from each subject's preprocessed resting-state BOLD image using their native space atlas."""
 
+import logging
 import sys
 import warnings
 from multiprocessing import Pool
@@ -14,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import (
     BOLD_MASK,
     COHORTS,
+    DEBUG,
     FRAMEWISE_DISPL,
     MASK_ROOT,
     RESTING_BOLD,
@@ -24,6 +26,8 @@ from config import (
     cohort_from_id,
     resting_native_dir,
 )
+from log_utils import setup_logging
+from pipeline_utils import record_summary
 
 N_JOBS = 3  # Subjects extracted in parallel
 FD_THRESHOLD_MM = 0.5  # Frames with framewise displacement (FD) above this many mm are high motion and get scrubbed
@@ -31,13 +35,15 @@ MAX_HIGH_MOTION_PERCENT = 30  # Subjects with more than this percentage of frame
 VISUALIZE = False  # Set to True to plot the timeseries of VISUALIZE_ROIS for each subject
 VISUALIZE_ROIS = [0]  # Timeseries columns to plot, one per ROI in combined_labels order (0 = first ROI)
 
+logger = logging.getLogger(__name__)
+
 
 def get_atlas_file(subject: str, ses: str) -> Path:
     """Get the path to a subject's atlas in native BOLD space.
 
     Args:
         subject: Subject ID.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
 
     Returns:
         Path to the atlas file.
@@ -45,25 +51,26 @@ def get_atlas_file(subject: str, ses: str) -> Path:
     return MASK_ROOT / ses / subject / BOLD_MASK.format(subject=subject, ses=ses)
 
 
-def read_framewise_displ(subject: str, fd_file: Path) -> Optional[pd.Series]:
+def read_framewise_displ(subject: str, ses: str, fd_file: Path) -> Optional[pd.Series]:
     """Read a subject's FD values.
 
     Args:
         subject: Subject ID.
+        ses: Session label for log messages (e.g., ses-01).
         fd_file: Path to the FD file.
 
     Returns:
-        FD per frame, or None if the file is missing or unreadable,
+        FD per frame, or None if the file is missing or unreadable
         since motion cannot be checked without it.
     """
     if not fd_file.exists():
-        print(f"FD file not found for {subject} at {fd_file}. Skipping this subject.")
+        logger.warning(f"{subject} {ses}: FD file not found at {fd_file}. Skipping this subject.")
         return None
     try:
         fd_values = pd.read_csv(fd_file, header=None).iloc[:, 0]
         return pd.to_numeric(fd_values, errors="coerce").fillna(0)
     except Exception as e:
-        print(f"Error reading FD file for {subject}: {e!s}. Skipping this subject.")
+        logger.exception(f"{subject} {ses}: error reading FD file: {e!s}. Skipping this subject.")
         return None
 
 
@@ -88,11 +95,11 @@ def select_bold_file(subject: str, ses: str, native_dir: Path, needs_scrubbing: 
     """Select the BOLD image to extract the timeseries from.
 
     Subjects with any frame above the FD threshold must have exactly one scrubbed image.
-    Subjects with none were not scrubbed, so the original image is used.
+    Subjects with none were not scrubbed and use the original image.
 
     Args:
         subject: Subject ID.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
         native_dir: Folder holding the subject's T1-space BOLD images.
         needs_scrubbing: Whether any frame is above the FD threshold.
 
@@ -105,51 +112,57 @@ def select_bold_file(subject: str, ses: str, native_dir: Path, needs_scrubbing: 
     if not needs_scrubbing:
         if original_file.exists():
             return original_file
-        print(f"Original BOLD file not found for {subject}: {original_file}. Skipping this subject.")
+        logger.warning(f"{subject} {ses}: original BOLD file not found: {original_file}. Skipping this subject.")
         return None
 
-    # Naming differs by cohort (e.g. scrubbed-interp-05, scrubbed_0.5), so match any scrubbed suffix
+    # Naming differs by cohort (e.g., scrubbed-interp-05, scrubbed_0.5). Match any scrubbed suffix.
     scrubbed_files = sorted(native_dir.glob(f"{prefix}_scrubbed*.nii.gz"))
     if len(scrubbed_files) == 1:
         return scrubbed_files[0]
-    print(
-        f"{subject} has frames above {FD_THRESHOLD_MM} mm but {len(scrubbed_files)} scrubbed BOLD files "
+    logger.warning(
+        f"{subject} {ses}: has frames above {FD_THRESHOLD_MM} mm but {len(scrubbed_files)} scrubbed BOLD files "
         f"(expected 1): {[f.name for f in scrubbed_files]}. Skipping this subject."
     )
     return None
 
 
-def process_subject_extract(subject: str, ses: str, bold_file: Path, atlas_file: Path, output_dir: Path) -> None:
+def process_subject_extract(subject: str, ses: str, bold_file: Path, atlas_file: Path, output_dir: Path) -> bool:
     """Processes a single subject. Extracts timeseries and saves it.
 
     Optionally, visualizes the timeseries data.
 
     Args:
         subject: Subject ID.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
         bold_file: Preprocessed BOLD image to extract the timeseries from.
         atlas_file: File path for the atlases used for extracting timeseries.
         output_dir: Directory where processed data and any outputs are saved.
+
+    Returns:
+        True if the timeseries was extracted and saved, False otherwise.
     """
     print(f"--- Processing subject: {subject} ---")
-    error_log_path = output_dir / "error_log.txt"
 
     # Adding a warning filter to catch issues that likely indicate the wrong atlas or BOLD file is being used
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always", UserWarning)
-        timeseries = extract_timeseries(atlas_file, bold_file, error_log_path)
+        try:
+            timeseries = extract_timeseries(atlas_file, bold_file)
+        except Exception as e:
+            logger.exception(f"{subject} {ses}: timeseries extraction failed: {e!s}")
+            return False
 
         for captured_warning in w:
             if "After resampling the label image to the data image, the following labels were removed" in str(
                 captured_warning.message
             ):
-                print(f"Error in processing {subject}: some ROIs were unable to be identified.")
-                return
+                logger.error(f"{subject} {ses}: some ROIs were unable to be identified.")
+                return False
 
     # Check if there is no valid timeseries
-    if timeseries is None or timeseries.size == 0:
-        print(f"No valid timeseries extracted for subject {subject}")
-        return
+    if timeseries.size == 0:
+        logger.error(f"{subject} {ses}: no valid timeseries extracted")
+        return False
 
     # Ensure the directory exists
     output_subdir = output_dir / ses
@@ -165,18 +178,19 @@ def process_subject_extract(subject: str, ses: str, bold_file: Path, atlas_file:
         visualize_timeseries(subject, timeseries, VISUALIZE_ROIS)
 
     print(f"Processing completed for subject: {subject}")
+    return True
 
 
 def get_subjects_to_process(output_directory: Path, ses: str, cohort: str) -> Dict[str, Path]:
-    """Generate a list of subjects to process, with the BOLD image to use for each.
+    """Generate a list of subjects to process and the BOLD image to use for each.
 
-    Subjects are included if they have BOLD data, an FD file and an atlas file, and no
+    Subjects are included if they have BOLD data, an FD file, an atlas file, and no
     timeseries file already generated. Subjects with excessive motion (>30% of frames
     exceeding 0.5 mm) are excluded.
 
     Args:
         output_directory: Path to the output directory where timeseries data is saved.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
         cohort: Cohort name (e.g., 'bbhi', 'bbhi senior').
 
     Returns:
@@ -194,7 +208,7 @@ def get_subjects_to_process(output_directory: Path, ses: str, cohort: str) -> Di
         try:
             subject_cohort = cohort_from_id(subject)
         except ValueError:
-            print(f"Skipping {subject}: could not parse numeric ID")
+            logger.warning(f"{subject} {ses}: skipping because the numeric ID could not be parsed")
             continue
         if subject_cohort != cohort:
             continue
@@ -208,7 +222,7 @@ def get_subjects_to_process(output_directory: Path, ses: str, cohort: str) -> Di
             continue
 
         # Motion cannot be checked without an FD file
-        fd_values = read_framewise_displ(subject, native_dir / FRAMEWISE_DISPL)
+        fd_values = read_framewise_displ(subject, ses, native_dir / FRAMEWISE_DISPL)
         if fd_values is None:
             subjects_excluded_no_fd.append(subject)
             continue
@@ -225,7 +239,7 @@ def get_subjects_to_process(output_directory: Path, ses: str, cohort: str) -> Di
         # Track subjects with no atlas file
         atlas_file = get_atlas_file(subject, ses)
         if not atlas_file.exists():
-            print(f"Atlas file not found for {subject}: {atlas_file}")
+            logger.warning(f"{subject} {ses}: atlas file not found: {atlas_file}")
             subjects_excluded_no_atlas_file.append(subject)
             continue
 
@@ -242,11 +256,12 @@ def get_subjects_to_process(output_directory: Path, ses: str, cohort: str) -> Di
     return subjects_to_process
 
 
-def main(ses: str, subjects: Dict[str, Path], output_dir: Path, multi: bool = False) -> None:
-    """Extracts the timeseries for each subject, either sequentially or in parallel based on the multi flag.
+def main(ses: str, cohort: str, subjects: Dict[str, Path], output_dir: Path, multi: bool = False) -> None:
+    """Extracts the timeseries for each subject either sequentially or in parallel based on the multi flag.
 
     Args:
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
+        cohort: Cohort name for the run summary (e.g., 'bbhi').
         subjects: Subject IDs to process, mapped to the BOLD image to extract from.
         output_dir: Path where processed data will be output.
         multi: If True, enables parallel processing using multiprocessing. Defaults to False.
@@ -260,15 +275,20 @@ def main(ses: str, subjects: Dict[str, Path], output_dir: Path, multi: bool = Fa
 
     if multi:
         with Pool(N_JOBS) as pool:
-            pool.starmap(process_subject_extract, jobs)
+            results = pool.starmap(process_subject_extract, jobs)
     else:
-        for job in jobs:
-            process_subject_extract(*job)
+        results = [process_subject_extract(*job) for job in jobs]
+
+    if jobs:
+        failed = [job[0] for job, ok in zip(jobs, results) if not ok]
+        record_summary(__file__, cohort, ses, len(jobs) - len(failed), failed)
 
     print("Done.")
 
 
 if __name__ == "__main__":
+    setup_logging(debug=DEBUG)
+
     for ses in SESSIONS:
         for cohort in COHORTS:
             print("-------------------------")
@@ -278,4 +298,4 @@ if __name__ == "__main__":
             # Generate a list of subjects to process
             subjects = get_subjects_to_process(TIMESERIES_ROOT, ses, cohort)
 
-            main(ses=ses, subjects=subjects, output_dir=TIMESERIES_ROOT, multi=True)
+            main(ses=ses, cohort=cohort, subjects=subjects, output_dir=TIMESERIES_ROOT, multi=True)

@@ -1,8 +1,8 @@
 """Compute functional connectivity matrices for each subject from the pre-extracted ROI timeseries."""
 
+import logging
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 from typing import List, Union
 
@@ -17,6 +17,8 @@ from config import (
     ALL_TO_ALL_LABEL,
     ANNOT_DIR,
     ATLAS,
+    COHORTS,
+    DEBUG,
     FC_ROOT,
     LABELS_CSV,
     MATRIX_CSV,
@@ -27,9 +29,14 @@ from config import (
     SUBJECTS,
     TIMESERIES_FILE,
     TIMESERIES_ROOT,
+    cohort_from_id,
 )
+from log_utils import setup_logging
+from pipeline_utils import record_summary
 
 VISUALIZE = False  # Set to True to save a Fisher z connectivity plot for each subject
+
+logger = logging.getLogger(__name__)
 
 
 def write_combined_labels(labels_csv_path: Path) -> None:
@@ -72,39 +79,29 @@ def write_combined_labels(labels_csv_path: Path) -> None:
     print(f"Saved {len(labels)} labels to {labels_csv_path}")
 
 
-def log_error(error_log_path: Path, message: str) -> None:
-    """Append a timestamped message to the error log.
-
-    Args:
-        error_log_path: Path to the error log file.
-        message: Message to write.
-    """
-    with open(error_log_path, "a") as f:
-        f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n{message}\n\n")
-
-
 def process_subject_functional(
     subject_id: str,
     ses: str,
     *,
     root_directory: Path,
     output_dir: Path,
-    error_log_path: Path,
     combined_labels: List[str],
-) -> None:
+) -> bool:
     """Processes a single subject.
 
     Loads pre-extracted timeseries, computes connectivity, saves the connectivity matrix,
-    and optionally, visualizes the matrix. Errors are printed and written to the error log
-    rather than raised, so one failed subject does not stop the run.
+    and optionally, visualizes the matrix. Errors are logged rather than raised.
+    One failed subject does not stop the run.
 
     Args:
         subject_id: Subject ID.
         ses: Timepoint.
         root_directory: Root directory for the timeseries data at a specific timepoint.
         output_dir: Path to the directory where output data is saved.
-        error_log_path: Path to the error log file.
         combined_labels: List of ROI labels.
+
+    Returns:
+        True if the connectivity was computed and saved, False otherwise.
     """
     timeseries_file = root_directory / TIMESERIES_FILE.format(subject=subject_id, ses=ses)
 
@@ -115,27 +112,23 @@ def process_subject_functional(
         timeseries = np.loadtxt(timeseries_file, delimiter=",")
         print("Timeseries loaded")
     except FileNotFoundError:
-        print(f"Timeseries file not found: {timeseries_file}")
-        return
+        logger.warning(f"{subject_id} {ses}: timeseries file not found: {timeseries_file}")
+        return False
     except Exception as e:
-        print(f"Error loading timeseries: {e}")
-        log_error(error_log_path, f"Error loading timeseries for subject {subject_id}:\n{e!s}")
-        return
+        logger.exception(f"{subject_id} {ses}: loading timeseries failed: {e!s}")
+        return False
 
     if timeseries is None or timeseries.size == 0:
-        print(f"No valid timeseries loaded for subject {subject_id}")
-        return
+        logger.error(f"{subject_id} {ses}: no valid timeseries loaded")
+        return False
 
-    # Check there is one timeseries column per label so connectivity values are not mislabelled
+    # Check there is one timeseries column per label to keep connectivity values from being mislabelled
     if timeseries.shape[1] != len(combined_labels):
-        print(
-            f"Skipping {subject_id}: timeseries has {timeseries.shape[1]} ROIs but there are {len(combined_labels)} labels"
+        logger.error(
+            f"{subject_id} {ses}: skipping because the timeseries has {timeseries.shape[1]} ROIs "
+            f"but there are {len(combined_labels)} labels"
         )
-        log_error(
-            error_log_path,
-            f"ROI count mismatch for subject {subject_id}: {timeseries.shape[1]} timeseries columns, {len(combined_labels)} labels",
-        )
-        return
+        return False
 
     # Compute functional connectivity with the combined atlas
     try:
@@ -147,27 +140,28 @@ def process_subject_functional(
             ses=ses,
         )
     except Exception as e:
-        print(f"Error computing connectivity for {subject_id}: {e}")
-        log_error(error_log_path, f"Error computing connectivity for subject {subject_id}:\n{e!s}")
-        return
+        logger.exception(f"{subject_id} {ses}: computing connectivity failed: {e!s}")
+        return False
 
     # Visualize data if VISUALIZE is set to True at the top of the script
     if VISUALIZE:
         visualize_fc_data(subject_id, fisher_z_matrix, output_dir, ses, True)
 
     print(f"Processing completed for subject: {subject_id}")
+    return True
 
 
-def get_subjects_to_process(root_directory: Path, output_directory: Path, ses: str) -> List[str]:
+def get_subjects_to_process(root_directory: Path, output_directory: Path, ses: str, cohort: str) -> List[str]:
     """Generate a list of subjects to process.
 
-    Subjects are included if they are in the final cohort and have timeseries data,
+    Subjects are included if they are in the final cohort, belong to the given cohort, and have timeseries data
     but no connectivity data generated yet.
 
     Args:
         root_directory: Path to the root directory containing the timeseries data.
         output_directory: Path to the output directory where connectivity data is saved.
-        ses: Session label (e.g. 'ses-01').
+        ses: Session label (e.g., 'ses-01').
+        cohort: Cohort to keep (e.g., 'bbhi').
 
     Returns:
         List of subject IDs to process.
@@ -175,13 +169,13 @@ def get_subjects_to_process(root_directory: Path, output_directory: Path, ses: s
     subjects_to_process = []
 
     if not root_directory.exists():
-        print(f"Timeseries directory not found: {root_directory}")
+        logger.warning(f"{ses}: timeseries directory not found: {root_directory}")
         return subjects_to_process
 
     csv_path = output_directory / ses / ALL_TO_ALL_DIR / MATRIX_CSV.format(label=ALL_TO_ALL_LABEL)
 
     if csv_path.exists():
-        # Only the id column is needed, so skip reading the connectivity values
+        # Read only the id column because the connectivity values are not needed
         processed_subjects = set(pd.read_csv(csv_path, usecols=["id"])["id"])
     else:
         print("CSV file not found. No subjects have been processed.")
@@ -190,24 +184,31 @@ def get_subjects_to_process(root_directory: Path, output_directory: Path, ses: s
     for filename in os.listdir(root_directory):
         subject_id = filename.split("_")[0]
         is_timeseries = filename.startswith("sub-") and filename == TIMESERIES_FILE.format(subject=subject_id, ses=ses)
-        if is_timeseries and subject_id in SUBJECTS and subject_id not in processed_subjects:
+        if (
+            is_timeseries
+            and subject_id in SUBJECTS
+            and cohort_from_id(subject_id) == cohort
+            and subject_id not in processed_subjects
+        ):
             subjects_to_process.append(subject_id)
 
     return subjects_to_process
 
 
-def main(output_dir: Union[str, Path], root_directory: Union[str, Path], ses: str, subjects: List[str]) -> None:
+def main(
+    output_dir: Union[str, Path], root_directory: Union[str, Path], ses: str, cohort: str, subjects: List[str]
+) -> None:
     """Reads the pre-extracted timeseries data for each subject and computes the functional connectivity matrices.
 
     Args:
         output_dir: Path where processed data will be output.
         root_directory: Root directory for the timeseries data at a specific timepoint.
         ses: Timepoint.
+        cohort: Cohort name for the run summary (e.g., 'bbhi').
         subjects: Subject IDs to process.
     """
     output_dir = Path(output_dir)
     root_directory = Path(root_directory)
-    error_log_path = output_dir / "error_log.txt"  # Define error log path
 
     # Ensure output directory exists
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -217,32 +218,41 @@ def main(output_dir: Union[str, Path], root_directory: Union[str, Path], ses: st
         write_combined_labels(LABELS_CSV)
     combined_labels = pd.read_csv(LABELS_CSV, header=None).squeeze().tolist()
 
+    failed = []
     for subject_id in subjects:
-        process_subject_functional(
+        ok = process_subject_functional(
             subject_id,
             ses,
             root_directory=root_directory,
             output_dir=output_dir,
-            error_log_path=error_log_path,
             combined_labels=combined_labels,
         )
+        if not ok:
+            failed.append(subject_id)
+
+    if subjects:
+        record_summary(__file__, cohort, ses, len(subjects) - len(failed), failed)
 
 
 if __name__ == "__main__":
+    setup_logging(debug=DEBUG)
+
     for ses in SESSIONS:
-        print("-----------------------")
-        print(f"Processing {ses}")
-        print("-----------------------")
+        for cohort in COHORTS:
+            print("-----------------------")
+            print(f"Processing {cohort} {ses}")
+            print("-----------------------")
 
-        root_directory = TIMESERIES_ROOT / ses
+            root_directory = TIMESERIES_ROOT / ses
 
-        # Generate a list of subjects to process
-        subjects = get_subjects_to_process(root_directory, FC_ROOT, ses)
-        print(f"Number of subjects to process: {len(subjects)}")
+            # Generate a list of subjects to process
+            subjects = get_subjects_to_process(root_directory, FC_ROOT, ses, cohort)
+            print(f"Number of subjects to process: {len(subjects)}")
 
-        main(
-            output_dir=FC_ROOT,
-            root_directory=root_directory,
-            ses=ses,
-            subjects=subjects,
-        )
+            main(
+                output_dir=FC_ROOT,
+                root_directory=root_directory,
+                ses=ses,
+                cohort=cohort,
+                subjects=subjects,
+            )
