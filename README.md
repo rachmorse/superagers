@@ -44,7 +44,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
     - `superager_classification.ipynb`: Classifies participants as superagers or typical older adults. 
 
 ### fsaverage_masks
-- **Purpose:** Transform the fsaverage Schaefer-200 or Schaefer-400 atlas and recon-all aseg parcellation to combined atlases in native DWI and native-T1 BOLD space.
+- **Purpose:** Transform the fsaverage Schaefer 200 or Schaefer 400 atlas and recon-all aseg parcellation to combined atlases in native DWI and native-T1 BOLD space.
 - **Scripts:**
     - `01_fsaverage_to_t1.py`: Transforms Schaefer atlas from fsaverage to each subject's T1 space. 
     - `02_subcortical_to_t1.py`: Extracts subcortical regions from aseg.mgz files.
@@ -57,7 +57,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
 - **Scripts:**
     - `01_extract_subjects_timeseries.py`: Extracts timeseries data from BOLD images using Schaefer/subcortical atlases. 
         - Uses functions in `extract_timeseries.py`.
-    - `02_compute_subject_functional_connectivity.py`: Processes timeseries data and computes Fisher z-transformation.
+    - `02_compute_subject_functional_connectivity.py`: Computes functional connectivity matrices from the timeseries and applies the Fisher z-transformation.
         - Uses functions in `compute_functional_connectivity.py`.
     - `run_fmri_pipeline.py`: Runs both scripts above looping through each timepoint and cohort.
     - `motion_table.py`: Generates the supplementary table comparing scrubbing and framewise displacement between superagers and typical older adults at each timepoint.
@@ -65,7 +65,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
     - The scripts used to preprocess fMRI data are available in another [repository](https://github.com/rachmorse/fmri_preprocessing).
 
 ### structural_analysis
-- **Purpose:** Uses Multi-Shell Multi-Tissue Constrained Spherical Deconvolution (MSMT-CSD) to calculate white matter tracts and extract structural connectivity matrices. 
+- **Purpose:** Use Multi-Shell Multi-Tissue Constrained Spherical Deconvolution (MSMT-CSD) to calculate white matter tracts and extract structural connectivity matrices. 
 - **Scripts:**
     - `tractography_parallelized.py`: Runs the complete tractography pipeline. Performs rigid-body coregistration (structural to diffusion), tissue response function estimation, Fiber Orientation Distribution (FOD) estimation using MSMT-CSD, and Anatomically-Constrained Tractography (ACT) with SIFT2.
         - Uses `spm_coregister_parcellation.m` for the rigid-body coregistration. 
@@ -77,7 +77,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
 ### structure_function_coupling
 - **Purpose:** Prepare and calculate structure-function coupling (SFC) metrics. 
 - **Scripts:**
-    - `01_convert_to_individual_matrix.py`: Converts functional and structural connectivity data into individual 214x214 (Schaefer-200) or 414x414 (Schaefer-400) matrices. 
+    - `01_convert_to_individual_matrix.py`: Converts functional and structural connectivity data into individual 214x214 (Schaefer 200) or 414x414 (Schaefer 400) matrices. 
     - `02_structural_functional_coupling.py`: Computes SFC. 
     - `plot_group_connectivity_figure.py`: Plots group-averaged structural connectivity, functional connectivity, and SFC for the SFC explanatory figure.
     - `run_sfc_pipeline.py`: Runs the two numbered scripts above looping through each timepoint and cohort.
@@ -99,7 +99,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
     - `prep_weighted_global_roi_averages.py`: Computes voxel-weighted global, sensory, heteromodal, and memory-relevant network averages for SFC.
     - `analyses.R`: Runs the full results pipeline: mixed-effects models for episodic memory, superager status, and SFC with FDR correction.
     - `results.Rmd`: R Markdown document that sources `analyses.R` and auto-fills the results section with model outputs.
-    - `plot_sfc_difference.py`: Averages superager vs. typical older adult SFC difference maps for each atlas and renders cortical/subcortical views.
+    - `plot_sfc_difference.py`: Computes superager vs. typical older adult SFC difference maps for each atlas and renders cortical/subcortical views.
     - `plot_sfc_em_cortex.py`: Combines the figure from `plot_sfc_difference.py` with forest plots of the mixed-effects results saved by `analyses.R`.
     - `plot_sfc_atlas_maps.py`: Plots the Schaefer 200 and 400 SFC difference maps for the supplement.
     - `demographics_table.py`: Generates the participant characteristics table comparing superagers and typical older adults at each timepoint.
