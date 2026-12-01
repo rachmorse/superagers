@@ -39,12 +39,12 @@ The code is available under the MIT License allowing others to reuse and adapt i
 - **Purpose:** Clean data from our cohort to merge the relevant files and classify participants as superagers or typical older adults. 
 - **Scripts:**
     - `check_invalid_nps.R`: Saves comments about participants' neuropsychological data to read manually and remove invalid data. 
-    - `cleaning_bbhi_data.ipynb`: Cleans BBHI data for merge.
+    - `cleaning_bbhi_data.ipynb`: Cleans Barcelona Brain Health Initiative (BBHI) data for merge.
     - `cleaning_bbhi_senior_data.ipynb`: Cleans BBHI senior data for merge.
     - `superager_classification.ipynb`: Classifies participants as superagers or typical older adults. 
 
 ### fsaverage_masks
-- **Purpose:** Transform the fsaverage Schaefer 200 or Schaefer 400 atlas and recon-all aseg parcellation to combined atlases in native DWI and native-T1 BOLD space.
+- **Purpose:** Transform the fsaverage Schaefer 200 or Schaefer 400 atlas and recon-all aseg parcellation to combined atlases in native diffusion-weighted imaging (DWI) and native-T1 blood-oxygen-level-dependent (BOLD) space.
 - **Scripts:**
     - `01_fsaverage_to_t1.py`: Transforms Schaefer atlas from fsaverage to each subject's T1 space. 
     - `02_subcortical_to_t1.py`: Extracts subcortical regions from aseg.mgz files.
@@ -83,7 +83,7 @@ The code is available under the MIT License allowing others to reuse and adapt i
     - `run_sfc_pipeline.py`: Runs the two numbered scripts above looping through each timepoint and cohort.
 
 ### en_svm_models
-- **Purpose:** Prepare and run logistic elastic net and linear SVM models to classify participants as superagers or typical older adults.
+- **Purpose:** Prepare and run logistic elastic net and linear support vector machine (SVM) models to classify participants as superagers or typical older adults.
 - **Scripts:**
     - `prep_data_for_ml.py`: Prepares data for the elastic net and SVM models.
     - `run_classifier.py`: Runs elastic net or linear SVM classification predicting superager status using nested cross-validation and permutation testing.
