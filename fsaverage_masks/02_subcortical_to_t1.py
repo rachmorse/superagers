@@ -3,7 +3,6 @@
 
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import List, Tuple
@@ -12,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import (
     COHORTS,
     CORTICAL_T1_MASK,
+    DEBUG,
     FSL_DIR,
     SESSIONS,
     SHARED_MASK_ROOT,
@@ -21,25 +21,24 @@ from config import (
     cohort_from_id,
     reconall_subject_dir,
 )
-from pipeline_utils import record_summary, run_step
+from log_utils import setup_logging
+from pipeline_utils import StepError, record_summary, run_step
 
-# Files written next to the subcortical masks while building each hemisphere, removed afterwards
+# Files written next to the subcortical masks while building each hemisphere and removed afterwards
 ASEG_SPACE_MASK = "{subject}_{side}_subcortical14_asegspace.nii.gz"  # Before resampling to T1 space
 TMP_MGZ = "tmp.mgz"
 TMP_NII = "tmp.nii.gz"
 
-# Set up logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 logger = logging.getLogger(__name__)
 
 
 def get_subjects_to_process(output_folder: Path, cohort: str) -> Tuple[List[str], List[str]]:
     """Generate a list of subjects to process.
 
-    Subjects are chosen based on whether they have fsaverage to t1 process done for the specified timepoint.
+    Subjects are chosen based on whether they have the fsaverage to T1 step done for the specified timepoint.
 
     Args:
-        output_folder: Path to the directory fsaverage to t1 results
+        output_folder: Path to the directory with the fsaverage to T1 results.
         cohort: Cohort name (e.g., 'bbhi', 'bbhi senior').
 
     Returns:
@@ -72,13 +71,14 @@ def get_subjects_to_process(output_folder: Path, cohort: str) -> Tuple[List[str]
 
 
 def process_subcortical_regions(
-    aseg_file: Path, subject: str, reference_file: Path, subject_folder: Path, region: str = "left"
+    aseg_file: Path, subject: str, ses: str, reference_file: Path, subject_folder: Path, region: str = "left"
 ) -> bool:
     """Process subcortical regions and create labeled volume.
 
     Args:
         aseg_file: Path to the aseg.mgz file.
         subject: Subject ID.
+        ses: Session label for error messages (e.g., ses-01).
         reference_file: Path to the reference file.
         subject_folder: The subject's output folder for this session.
         region: 'left' or 'right' to specify which hemisphere to process.
@@ -95,10 +95,10 @@ def process_subcortical_regions(
 
     try:
         if not aseg_file.exists():
-            logger.error(f"aseg file not found: {aseg_file}")
+            logger.error(f"{subject} {ses}: aseg file not found: {aseg_file}")
             return False
         if not reference_file.exists():
-            logger.error(f"Reference file not found: {reference_file}")
+            logger.error(f"{subject} {ses}: reference file not found: {reference_file}")
             return False
 
         output_folder_sub.mkdir(parents=True, exist_ok=True)
@@ -120,7 +120,7 @@ def process_subcortical_regions(
             lab = codes[0 if hemi == "left" else 1]
             logger.info(f"Processing label {lab} (value {i})")
 
-            # Step 1: Extract the regions from aseg, giving selected region a value of 1
+            # Step 1: Extract the regions from aseg and give the selected region a value of 1
             cmd_binarize = [
                 "mri_binarize",
                 "--i", str(aseg_file),
@@ -184,11 +184,11 @@ def process_subcortical_regions(
 
         return True
 
-    except subprocess.CalledProcessError:
-        # Already logged by run_step
+    except StepError as e:
+        logger.error(f"{subject} {ses}: {e}")
         return False
     except Exception as e:
-        logger.exception(f"Error processing {subject}'s subcortical regions: {e!s}")
+        logger.exception(f"{subject} {ses}: processing {region} subcortical regions failed: {e!s}")
         return False
     finally:
         cleanup_temp_files([aseg_space_output, tmp_mgz, tmp_nii])
@@ -211,8 +211,7 @@ def cleanup_temp_files(temp_files: List[Path]) -> None:
 
 def main() -> None:
     """Extract the subcortical regions in native T1 space for each cohort and session."""
-    # Set up logging level
-    logger.setLevel(logging.DEBUG)
+    setup_logging(debug=DEBUG)
 
     print("-----------------------Running 02_subcortical_to_t1.py-----------------------")
 
@@ -249,17 +248,17 @@ def main() -> None:
 
                 # Process left and right subcortical regions
                 left_success = process_subcortical_regions(
-                    aseg_file, subject, reference_file, output_folder / subject, region="left"
+                    aseg_file, subject, ses, reference_file, output_folder / subject, region="left"
                 )
                 right_success = process_subcortical_regions(
-                    aseg_file, subject, reference_file, output_folder / subject, region="right"
+                    aseg_file, subject, ses, reference_file, output_folder / subject, region="right"
                 )
 
                 if left_success and right_success:
                     print(f"Successfully processed {subject}")
                     successful_subjects.append(subject)
                 else:
-                    print(f"Failed to process {subject}")
+                    logger.error(f"{subject} {ses}: failed to process")
                     failed_subjects.append(subject)
 
             print(f"\n{len(successful_subjects)}/{len(subjects)} subjects processed successfully")

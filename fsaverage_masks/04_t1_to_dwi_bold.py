@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Transform each subject's combined T1-space atlas into native DWI and native-T1 BOLD space."""
 
+import logging
 import os
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ from config import (
     BOLD_MASK,
     COHORTS,
     COMBINED_T1_MASK,
+    DEBUG,
     DTI_DIRS,
     DWI_MASK,
     EDDY_CORRECTED,
@@ -32,11 +34,12 @@ from config import (
     reconall_subject_dir,
     resting_native_dir,
 )
+from log_utils import setup_logging
 from pipeline_utils import record_summary, run_step
 
 N_JOBS = 6  # Subjects processed in parallel
 
-# Intermediate files, relative to the subject's output folder (b0, T1 conversions and epi_reg images are removed afterwards)
+# Intermediate files, relative to the subject's output folder (b0, T1 conversions, and epi_reg images are removed afterwards)
 B0_REF = "b0/{subject}_{ses}_b0.nii.gz"
 T1_NIFTI = "t1_converted/{subject}_{ses}_conformed_T1.nii.gz"
 BRAIN_NIFTI = "brain_converted/{subject}_{ses}_conformed_T1_brain.nii.gz"
@@ -47,6 +50,8 @@ EPI_REG_PREFIX = "dwi_space_masks/epi_reg"  # epi_reg writes epi_reg.mat, epi_re
 EPI_REG_TIMEOUT_S = 1200  # 20 minutes
 BBR_FAILURE = "ERROR::set_bbr_seg: could not find any boundary points"
 MIN_WMEDGE_VOXELS = 2000  # Fewer white matter edge voxels than this is flagged as abnormally small
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -131,14 +136,15 @@ class BoldProcessingPaths:
 
 
 def run_parallel_tasks(
-    tasks: List[Tuple[str, object]], processor: Callable[[object], Optional[str]], job_name: str
+    tasks: List[Tuple[str, object]], processor: Callable[[object], Optional[str]], job_name: str, ses: str
 ) -> Tuple[List[str], List[str]]:
     """Run tasks sequentially or in parallel depending on N_JOBS.
 
     Args:
         tasks: (subject ID, paths) pairs to process.
         processor: Function that processes one subject's paths and returns the subject ID, or None on failure.
-        job_name: Name of the job for printed messages (e.g. DWI or BOLD).
+        job_name: Name of the job for messages (e.g., DWI or BOLD).
+        ses: Session label for log messages (e.g., ses-01).
 
     Returns:
         Subject IDs that succeeded and subject IDs that failed.
@@ -166,7 +172,7 @@ def run_parallel_tasks(
             try:
                 result = future.result()
             except Exception as exc:
-                print(f"{job_name} processing crashed for {subject}: {exc}")
+                logger.exception(f"{subject} {ses}: {job_name} processing crashed: {exc}")
                 failures.append(subject)
                 continue
 
@@ -225,17 +231,17 @@ def get_subjects_to_process(subject_infos: List[SubjectPaths]) -> Tuple[List[str
 
         if not has_atlas:
             missing_files.append(subject)
-            print(f"Subject {subject} missing atlas file")
+            logger.warning(f"{subject} {info.ses_label}: missing atlas file")
         elif not has_eddy and not has_bold:
             missing_files.append(subject)
-            print(f"Subject {subject} missing both eddy and BOLD data")
-            print(f"{info.bold_data} and {info.eddy_corrected} not found")
+            logger.warning(
+                f"{subject} {info.ses_label}: missing both eddy and BOLD data: "
+                f"{info.bold_data} and {info.eddy_corrected} not found"
+            )
         elif not has_eddy:
-            print(f"Subject {subject} missing eddy data")
-            print(f"{info.eddy_corrected}")
+            logger.warning(f"{subject} {info.ses_label}: missing eddy data: {info.eddy_corrected}")
         elif not has_bold:
-            print(f"Subject {subject} missing BOLD data")
-            print(f"{info.bold_data}")
+            logger.warning(f"{subject} {info.ses_label}: missing BOLD data: {info.bold_data}")
 
     print(f"Total subjects evaluated: {len(subject_infos)}")
     print(f"Subjects already with DWI mask: {len(already_processed_dwi)}")
@@ -258,6 +264,7 @@ def transform_t1w_to_dwi(
     output_path: Path,
     out_subject_dir: Path,
     subject: str,
+    ses: str,
     shared_transform_mat: Path,
 ) -> None:
     """Create a b0 reference and transform the T1w space mask to native DWI space using epi_reg and flirt.
@@ -271,6 +278,7 @@ def transform_t1w_to_dwi(
         output_path: Path to save the DWI space mask file.
         out_subject_dir: The subject's output folder for this session.
         subject: Subject ID for logging.
+        ses: Session label for logging.
         shared_transform_mat: Existing T1w to b0 transform. Used instead of rerunning epi_reg if it exists.
 
     Raises:
@@ -281,7 +289,6 @@ def transform_t1w_to_dwi(
     # Create b0 reference from the eddy-corrected data (first volume)
     b0_ref.parent.mkdir(parents=True, exist_ok=True)
     if not eddy_corrected.exists():
-        print(f"ERROR: Eddy-corrected DWI file not found: {eddy_corrected}")
         raise FileNotFoundError(f"Eddy-corrected DWI not found: {eddy_corrected}")
 
     if not b0_ref.exists():
@@ -294,15 +301,14 @@ def transform_t1w_to_dwi(
         run_step(cmd_b0, "extracting b0 reference")
 
     if not b0_ref.exists():
-        print(f"ERROR: Failed to create b0 reference: {b0_ref}")
         raise FileNotFoundError(f"b0 reference not created: {b0_ref}")
 
-    # Reuse the existing transform so all atlases share the same registration
+    # Reuse the existing transform to keep the same registration for all atlases
     if shared_transform_mat.exists():
         print(f"{subject}: reusing T1w to b0 transform {shared_transform_mat}")
         transform_mat = shared_transform_mat
     else:
-        transform_mat = register_t1w_to_b0(t1_anat, t1_brain, b0_ref, out_subject_dir, subject)
+        transform_mat = register_t1w_to_b0(t1_anat, t1_brain, b0_ref, out_subject_dir, subject, ses)
 
     # Apply the transformation to the T1w mask to bring it into DWI space
     cmd_flirt = [
@@ -319,7 +325,6 @@ def transform_t1w_to_dwi(
 
     # flirt exits 0 even when it writes nothing (e.g., unreadable matrix)
     if not output_path.exists():
-        print(f"ERROR: DWI mask not created: {output_path}")
         raise FileNotFoundError(f"DWI mask not created: {output_path}")
 
     print(f"Transformed T1w mask to DWI space: {output_path}")
@@ -336,11 +341,12 @@ def check_bbr_log(log_file: Path, subject: str) -> None:
         RuntimeError: If the log reports the BBR failure.
     """
     if log_file.exists() and BBR_FAILURE in log_file.read_text():
-        print(f"\nBBR FAILURE for {subject}: no boundary points found.\n")
         raise RuntimeError(f"BBR FAILURE for {subject}: no boundary points found.")
 
 
-def register_t1w_to_b0(t1_anat: Path, t1_brain: Path, b0_ref: Path, out_subject_dir: Path, subject: str) -> Path:
+def register_t1w_to_b0(
+    t1_anat: Path, t1_brain: Path, b0_ref: Path, out_subject_dir: Path, subject: str, ses: str
+) -> Path:
     """Compute the T1w to b0 transform using epi_reg.
 
     Args:
@@ -349,12 +355,13 @@ def register_t1w_to_b0(t1_anat: Path, t1_brain: Path, b0_ref: Path, out_subject_
         b0_ref: Path to the b0 reference image.
         out_subject_dir: The subject's output folder for this session.
         subject: Subject ID for logging.
+        ses: Session label for logging.
 
     Returns:
         Path to the T1w to b0 transformation matrix.
 
     Raises:
-        RuntimeError: If epi_reg times out, reports a BBR failure, or its white matter edge image looks wrong.
+        RuntimeError: If epi_reg fails or times out, reports a BBR failure, or its white matter edge image looks wrong.
     """
     epi_reg_prefix = out_subject_dir / EPI_REG_PREFIX
     epi_reg_prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -382,44 +389,39 @@ def register_t1w_to_b0(t1_anat: Path, t1_brain: Path, b0_ref: Path, out_subject_
                 check=True,
             )
 
-    # Ive added a bunch of print statements here as this part sometimes throws errors
+    # This part sometimes throws errors. Each check below raises an error with its own message.
     # If a flag is thrown, the script will exit for that subject
     except subprocess.TimeoutExpired:
-        print(f"\nERROR: epi_reg timed out for {subject} after 20 minutes.")
-        raise RuntimeError(f"epi_reg timed out for {subject}") from None
-    except subprocess.CalledProcessError:
-        print(f"\nERROR: epi_reg failed for {subject}.")
+        raise RuntimeError(f"epi_reg timed out for {subject} after 20 minutes") from None
+    except subprocess.CalledProcessError as e:
         # Read the log file to check for specific errors
         check_bbr_log(log_file, subject)
-        raise
+        raise RuntimeError(f"epi_reg failed for {subject} (see {log_file})") from e
 
-    # Check log for BBR failure even on success (sometimes it doesn't return non-zero exit code)
+    # Check log for BBR failure even on success (sometimes it doesn't return a non-zero exit code)
     check_bbr_log(log_file, subject)
 
     # Clean up log file if successful
     log_file.unlink(missing_ok=True)
 
-    # BBR errors seem to come from the WM segmentation step, so check that the output wmedge file is ok
+    # BBR errors seem to come from the WM segmentation step. Check that the output wmedge file is ok
     img_path = Path(f"{epi_reg_prefix}_fast_wmedge.nii.gz")
     if not img_path.exists():
-        print(f"Stopping for {subject}: wmedge file does not exist.")
         raise RuntimeError(f"Stopping for {subject}: wmedge file does not exist.")
     data = nib.load(img_path).get_fdata()
 
     # NaN check
     if np.isnan(data).any():
-        print(f"Stopping for {subject}: wmedge image contains NaNs.")
         raise RuntimeError(f"Stopping for {subject}: wmedge image contains NaNs.")
 
     # Non-zero voxel check (must NOT be empty)
     nonzero = np.count_nonzero(data)
     if nonzero == 0:
-        print(f"Stopping for {subject}: wmedge image is EMPTY → FAST failed → BBR will fail.")
         raise RuntimeError(f"Stopping for {subject}: wmedge image is EMPTY → FAST failed → BBR will fail.")
 
     # Warn if extremely sparse
     if nonzero < MIN_WMEDGE_VOXELS:
-        print(f"Warning for {subject}: wmedge image looks abnormally small ({nonzero} voxels).")
+        logger.warning(f"{subject} {ses}: wmedge image looks abnormally small ({nonzero} voxels).")
 
     print(f"{subject}: wmedge file looks valid ({nonzero} non-zero voxels). Continuing...")
 
@@ -456,7 +458,6 @@ def transform_t1w_to_bold(t1w_mask: Path, bold_path: Path, bold_ref_path: Path, 
 
     # Check if the BOLD file exists
     if not bold_path.exists():
-        print(f"ERROR: BOLD file not found: {bold_path}")
         raise FileNotFoundError(f"BOLD file not found: {bold_path}")
 
     # Extract the first volume from the 4D BOLD images
@@ -470,7 +471,6 @@ def transform_t1w_to_bold(t1w_mask: Path, bold_path: Path, bold_ref_path: Path, 
 
     # Verify the reference file was created
     if not bold_ref_path.exists():
-        print(f"ERROR: Failed to create BOLD reference: {bold_ref_path}")
         raise FileNotFoundError(f"BOLD reference not created: {bold_ref_path}")
 
     # Resample mask onto BOLD grid using mri_vol2vol with regheader
@@ -486,7 +486,6 @@ def transform_t1w_to_bold(t1w_mask: Path, bold_path: Path, bold_ref_path: Path, 
 
     # Verify the output file was created
     if not output_path_bold.exists():
-        print(f"ERROR: Failed to create BOLD space mask: {output_path_bold}")
         raise FileNotFoundError(f"BOLD space mask not created: {output_path_bold}")
 
     print(f"Transformed T1w mask to BOLD space: {output_path_bold}")
@@ -498,11 +497,11 @@ def ensure_t1_nifti(
     """Convert the subject's T1.mgz and brain.mgz to NIfTI.
 
     Args:
-        t1_mgz: Path to the subject's recon-all T1.mgz
-        brain_mgz: Path to the subject's recon-all brain.mgz
-        subject: The subject ID
-        ses_label: Session label
-        out_subject_dir: Output directory for the subject
+        t1_mgz: Path to the subject's recon-all T1.mgz.
+        brain_mgz: Path to the subject's recon-all brain.mgz.
+        subject: The subject ID.
+        ses_label: Session label.
+        out_subject_dir: Output directory for the subject.
 
     Returns:
         Paths to the converted NIfTI T1 image and brain-extracted T1 image.
@@ -573,6 +572,7 @@ def process_subject_dwi(paths: DwiProcessingPaths) -> Optional[str]:
             output_path=paths.output_path_dwi,
             out_subject_dir=paths.out_subject_dir,
             subject=subject,
+            ses=paths.ses_label,
             shared_transform_mat=paths.shared_transform_mat,
         )
 
@@ -587,7 +587,7 @@ def process_subject_dwi(paths: DwiProcessingPaths) -> Optional[str]:
 
         return subject
     except Exception as e:
-        print(f"Error processing {subject}: {e}")
+        logger.exception(f"{subject} {paths.ses_label}: DWI processing failed: {e}")
         return None
 
 
@@ -615,7 +615,7 @@ def process_subject_bold(paths: BoldProcessingPaths) -> Optional[str]:
 
         return subject
     except Exception as e:
-        print(f"Error processing {subject}: {e}")
+        logger.exception(f"{subject} {paths.ses_label}: BOLD processing failed: {e}")
         return None
 
 
@@ -626,7 +626,7 @@ def build_subject_paths(
 
     Args:
         subject: Subject ID.
-        ses_label: Session label (e.g. 'ses-01').
+        ses_label: Session label (e.g., 'ses-01').
         cohort: Cohort name (e.g., 'bbhi', 'bbhi senior').
 
     Returns:
@@ -679,6 +679,8 @@ def build_subject_paths(
 
 def main() -> None:
     """Main function to transform the Schaefer and subcortical (aseg) mask to native DWI and native T1 BOLD."""
+    setup_logging(debug=DEBUG)
+
     print("-----------------------Running 04_t1_to_dwi_bold.py-----------------------")
 
     for cohort in COHORTS:
@@ -687,7 +689,7 @@ def main() -> None:
             print(f"Processing {cohort} {ses_label}")
             print("-------------------------")
 
-            # Set up FSL so it runs correctly in this script
+            # Set up FSL to run correctly in this script
             # Automatically pulls 6.0.4 for consistency with fMRI analysis
             os.environ["FSLDIR"] = str(FSL_DIR)
             fsl_bin = f"{FSL_DIR}/bin"
@@ -718,10 +720,10 @@ def main() -> None:
                 continue
 
             dwi_tasks = [(subject, dwi_inputs[subject]) for subject in subjects_for_dwi]
-            result_dwi, failed_dwi = run_parallel_tasks(dwi_tasks, process_subject_dwi, "DWI")
+            result_dwi, failed_dwi = run_parallel_tasks(dwi_tasks, process_subject_dwi, "DWI", ses_label)
 
             bold_tasks = [(subject, bold_inputs[subject]) for subject in subjects_for_bold]
-            result_bold, failed_bold = run_parallel_tasks(bold_tasks, process_subject_bold, "BOLD")
+            result_bold, failed_bold = run_parallel_tasks(bold_tasks, process_subject_bold, "BOLD", ses_label)
 
             print(f"Successfully processed DWI for {len(result_dwi)} subjects")
             print(f"Successfully processed BOLD for {len(result_bold)} subjects")

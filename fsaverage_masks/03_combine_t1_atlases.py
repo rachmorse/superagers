@@ -16,6 +16,7 @@ from config import (
     COHORTS,
     COMBINED_T1_MASK,
     CORTICAL_T1_MASK,
+    DEBUG,
     MASK_ROOT,
     N_PARCELS,
     SESSIONS,
@@ -24,13 +25,12 @@ from config import (
     SUBJECTS,
     cohort_from_id,
 )
+from log_utils import setup_logging
 from pipeline_utils import record_summary
 
 OVERLAP_LOG = "overlap_values_percentages.txt"  # Written next to each subject's combined atlas
 INCOMPLETE_LOG = MASK_ROOT / f"{ATLAS}_incomplete.txt"  # Subjects whose combined atlas is missing regions
 
-# Set up logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +40,7 @@ def get_subjects_to_process(output_folder: Path, ses: str, cohort: str) -> Tuple
     Subjects are chosen based on whether they have t1 cortical and subcortical atlases for the specified timepoint.
 
     Args:
-        output_folder: Path to the directory t1 results
+        output_folder: Path to the directory with the T1 results.
         ses: Session ID (format: ses-01).
         cohort: Cohort to keep (e.g., 'bbhi', 'bbhi senior').
 
@@ -55,7 +55,7 @@ def get_subjects_to_process(output_folder: Path, ses: str, cohort: str) -> Tuple
         if not subject.startswith("sub-") or subject not in SUBJECTS:
             continue
 
-        # Filter by cohort before any checks so warnings print under the right cohort
+        # Filter by cohort before any checks to print warnings under the right cohort
         if cohort_from_id(subject) != cohort:
             continue
 
@@ -77,9 +77,9 @@ def get_subjects_to_process(output_folder: Path, ses: str, cohort: str) -> Tuple
         elif output_file_path.exists():
             already_processed.append(subject)
         elif any(has_cortical) and not all(has_cortical):
-            print(f"Subject {subject} missing one cortical atlas file")
+            logger.warning(f"{subject} {ses}: missing one cortical atlas file")
         elif any(has_subcortical) and not all(has_subcortical):
-            print(f"Subject {subject} missing one subcortical atlas file")
+            logger.warning(f"{subject} {ses}: missing one subcortical atlas file")
 
     return subjects_to_process, already_processed
 
@@ -88,7 +88,7 @@ def load_matching_volumes(paths: Dict[str, Path], subject: str) -> Tuple[Dict[st
     """Load volumes and check they all share the shape and affine of the first one.
 
     Args:
-        paths: Volume name (e.g. "left cortical") to file path, the first is the reference.
+        paths: Volume name (e.g., "left cortical") to file path. The first is the reference.
         subject: Subject ID, for the error message.
 
     Returns:
@@ -153,7 +153,7 @@ def process_subject(output_folder: Path, subject: str, ses: str) -> bool:
         right_subcortical_adj = np.where(right_subcortical != 0, right_subcortical + N_PARCELS + 7, 0)
 
         # Get the affine transformation matrix from the original image
-        affine = reference_affine  # uses left cortical as reference as they all have same affine
+        affine = reference_affine  # uses left cortical as reference as they all have the same affine
 
         # Create a blank matrix to store the final result with the same shape as the left cortical atlas
         result = np.zeros_like(left_cortical)
@@ -175,7 +175,7 @@ def process_subject(output_folder: Path, subject: str, ses: str) -> bool:
         overlap_values = stacked[overlap_mask]
         overlap_values = np.unique(overlap_values, axis=0, return_counts=True)
 
-        # Open file in write mode so each run overwrites previous logs
+        # Open file in write mode to overwrite previous logs on each run
         with open(combined_output.parent / OVERLAP_LOG, "w") as file:
             for idx, voxel_values in enumerate(overlap_values[0], start=1):
                 counts = {
@@ -230,7 +230,7 @@ def process_subject(output_folder: Path, subject: str, ses: str) -> bool:
         unique_values = np.unique(result)
         if unique_values.shape[0] != n_regions + 1:
             logger.warning(
-                f"Subject {subject} has incomplete atlas: {unique_values.shape[0] - 1} regions instead of {n_regions}"
+                f"{subject} {ses}: incomplete atlas: {unique_values.shape[0] - 1} regions instead of {n_regions}"
             )
             # Log incomplete Schaefer atlas information
             with open(INCOMPLETE_LOG, "a") as f:
@@ -243,14 +243,13 @@ def process_subject(output_folder: Path, subject: str, ses: str) -> bool:
         return True
 
     except Exception as e:
-        logger.exception(f"Error processing subject {subject}: {e!s}")
+        logger.exception(f"{subject} {ses}: processing failed: {e!s}")
         return False
 
 
 def main() -> None:
     """Combine the cortical and subcortical masks in native T1 space for each cohort and session."""
-    # Set up logging level
-    logger.setLevel(logging.INFO)
+    setup_logging(debug=DEBUG)
 
     print("-----------------------Running 03_combine_t1_atlases.py-----------------------")
 
@@ -286,7 +285,7 @@ def main() -> None:
                     print(f"Successfully processed {subject}")
                     successful_subjects.append(subject)
                 else:
-                    print(f"Failed to process {subject}")
+                    logger.error(f"{subject} {ses}: failed to process")
                     failed_subjects.append(subject)
 
             # Print summary

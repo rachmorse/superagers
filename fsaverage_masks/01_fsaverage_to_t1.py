@@ -5,8 +5,9 @@ import logging
 import os
 import subprocess
 import sys
+import traceback
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import pandas as pd
 from joblib import Parallel, delayed
@@ -14,9 +15,9 @@ from joblib import Parallel, delayed
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import (
     ANNOT_DIR,
-    ATLAS,
     COHORTS,
     CORTICAL_T1_MASK,
+    DEBUG,
     MASK_ROOT,
     RECONALL_DIRS,
     SCHAEFER_ANNOT,
@@ -25,6 +26,7 @@ from config import (
     SUPERAGER_CSV,
     cohort_from_id,
 )
+from log_utils import setup_logging
 from pipeline_utils import record_summary
 
 N_JOBS = 6  # Subjects processed in parallel
@@ -33,8 +35,6 @@ N_JOBS = 6  # Subjects processed in parallel
 SCHAEFER_LH_ANNOT = ANNOT_DIR / SCHAEFER_ANNOT.format(hemi="lh")
 SCHAEFER_RH_ANNOT = ANNOT_DIR / SCHAEFER_ANNOT.format(hemi="rh")
 
-# Set up logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 logger = logging.getLogger(__name__)
 
 
@@ -77,7 +77,7 @@ def get_subjects_to_process(
         if not subject_dir.startswith("sub-"):
             continue
 
-        # Normalize naming (handles sub-xxx_ses-yy and sub-xxx_ses-yy_run-zz), skipping other sessions
+        # Normalize naming (handles sub-xxx_ses-yy and sub-xxx_ses-yy_run-zz) and skip other sessions
         subject_id, _, dir_session = subject_dir.partition("_ses-")
         # Remove optional run information
         if f"ses-{dir_session.split('_run-')[0]}" != ses:
@@ -116,8 +116,10 @@ def get_subjects_to_process(
     return subjects_to_process, already_processed
 
 
-def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subject_folder: Path) -> bool:
+def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subject_folder: Path) -> Optional[str]:
     """Process a single subject to transform Schaefer atlas to native T1 space.
+
+    Runs in a joblib worker that does not keep the logging setup. Errors are returned for main() to log.
 
     Args:
         subject_dir: Subject directory (format: sub-xxx_ses-0y).
@@ -126,7 +128,7 @@ def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subje
         subject_folder: The subject's output folder for this session.
 
     Returns:
-        True if processing completed successfully, False otherwise.
+        The error text (None if processing completed successfully).
     """
     output_lh_mask = subject_folder / CORTICAL_T1_MASK.format(subject=subject_id, hemi="lh")
     output_rh_mask = subject_folder / CORTICAL_T1_MASK.format(subject=subject_id, hemi="rh")
@@ -136,15 +138,12 @@ def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subje
         # Create the output directory if it doesn't exist
         output_folder.mkdir(parents=True, exist_ok=True)
 
-        logger.info(f"\n{'=' * 50}")
-        logger.info(f"Processing subject: {subject_id} (directory: {subject_dir})")
-        logger.info(f"{'=' * 50}\n")
-
         # Check the Schaefer annotation files exist
         if not SCHAEFER_LH_ANNOT.exists() or not SCHAEFER_RH_ANNOT.exists():
-            logger.error(f"Could not find the local annotation files at {SCHAEFER_LH_ANNOT} and {SCHAEFER_RH_ANNOT}")
-            logger.error("Please download these files manually and place them in the fsaverage_masks directory")
-            return False
+            return (
+                f"Could not find the local annotation files at {SCHAEFER_LH_ANNOT} and {SCHAEFER_RH_ANNOT}. "
+                "Please download these files manually and place them in the fsaverage_masks directory"
+            )
 
         # Set up paths for output annotations
         lh_annotation = output_folder / SCHAEFER_LH_ANNOT.name
@@ -154,9 +153,7 @@ def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subje
         custom_env = os.environ.copy()
         custom_env["SUBJECTS_DIR"] = str(reconall_dir)
 
-        # Map annotations from fsaverage to subject-specfic surface space
-        logger.info(f"Mapping {ATLAS} atlas annotations from fsaverage to subject's surface")
-
+        # Map annotations from fsaverage to subject-specific surface space
         # Left hemisphere
         cmd_map_left = [
             "mri_surf2surf",
@@ -206,7 +203,7 @@ def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subje
             "--hemi", "rh",
         ]  # fmt: skip
 
-        # Run each step in order, stopping at the first failure (surface mapping output is not printed)
+        # Run each step in order and stop at the first failure (surface mapping output is not printed)
         steps = [
             (cmd_map_left, "mapping left hemisphere", subprocess.PIPE),
             (cmd_map_right, "mapping right hemisphere", subprocess.PIPE),
@@ -217,21 +214,17 @@ def process_subject(subject_dir: str, subject_id: str, reconall_dir: Path, subje
             try:
                 subprocess.run(cmd, env=custom_env, check=True, stderr=subprocess.PIPE, stdout=stdout, text=True)
             except subprocess.CalledProcessError as e:
-                logger.error(f"Error {description}: {e.stderr}")
-                return False
+                return f"{description}: {e.stderr.strip()}"
 
-        logger.info(f"Successfully processed subject {subject_id}")
-        return True
+        return None
 
     except Exception as e:
-        logger.exception(f"Error processing subject {subject_id}: {e!s}")
-        return False
+        return f"processing failed: {e!s}\n{traceback.format_exc().rstrip()}"
 
 
 def main() -> None:
     """Transform the Schaefer atlas to native T1 space for each cohort and session."""
-    # Set up logging level
-    logger.setLevel(logging.DEBUG)
+    setup_logging(debug=DEBUG)
 
     print("-----------------------Running 01_fsaverage_to_t1.py-----------------------")
 
@@ -256,19 +249,26 @@ def main() -> None:
             logger.info(f"Will process {len(subjects)} subjects: {', '.join(subjects)}")
 
             # Process each subject
-            results = Parallel(n_jobs=N_JOBS)(
+            errors = Parallel(n_jobs=N_JOBS)(
                 delayed(process_subject)(subject_dir, subject_id, reconall_dir, output_folder / subject_id)
                 for subject_id, subject_dir in subject_data
             )
 
-            successful = sum(results)
+            # Log each subject's result here because the joblib workers do not keep the logging setup
+            for (subject_id, _), error in zip(subject_data, errors):
+                if error:
+                    logger.error(f"{subject_id} {session}: {error}")
+                else:
+                    logger.info(f"{subject_id} {session}: done")
+
+            successful = sum(error is None for error in errors)
 
             logger.info("\nProcessing summary:")
             logger.info(f"Total subjects: {len(subject_data)}")
             logger.info(f"Successfully processed: {successful}")
             logger.info(f"Failed: {len(subject_data) - successful}")
 
-            failed_subjects = [subject_id for (subject_id, _), ok in zip(subject_data, results) if not ok]
+            failed_subjects = [subject_id for (subject_id, _), error in zip(subject_data, errors) if error]
             record_summary(__file__, cohort, session, successful, failed_subjects)
 
 
