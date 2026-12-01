@@ -1,5 +1,6 @@
 """Split the group SC and Fisher z FC matrices (one row per subject) into one matrix per subject."""
 
+import logging
 import re
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import (
     ALL_TO_ALL_DIR,
     ALL_TO_ALL_LABEL,
+    DEBUG,
     FC_MATRIX_FISHER_Z,
     FC_ROOT,
     FISHER_Z_PREFIX,
@@ -23,10 +25,13 @@ from config import (
     SESSIONS,
     SUBJECTS,
 )
+from log_utils import setup_logging
+
+logger = logging.getLogger(__name__)
 
 
 def split_roi_pair(column: str) -> Optional[Tuple[str, str]]:
-    """Get the two ROI names from a connection column name (e.g. "ROI1-ROI2").
+    """Get the two ROI names from a connection column name (e.g., "ROI1-ROI2").
 
     Args:
         column: Connection column name.
@@ -49,6 +54,9 @@ def create_individual_matrices(input_file: Path, output_dir: Path, ses: str, out
         output_dir: Directory to save the individual matrices.
         ses: Session (e.g., "ses-01", "ses-02").
         output_name: File name template for each subject's matrix (SC_MATRIX or FC_MATRIX_FISHER_Z).
+
+    Raises:
+        ValueError: If the input file does not have N_ROIS ROIs.
     """
     # Read the input csv file
     df = pd.read_csv(input_file)
@@ -61,17 +69,12 @@ def create_individual_matrices(input_file: Path, output_dir: Path, ses: str, out
     column_names = df.columns[1:]
     roi_pairs = {col: split_roi_pair(col) for col in column_names}
 
-    # Get a unique set of ROI labels from the connection columns, as a sorted list
+    # Get a unique set of ROI labels from the connection columns as a sorted list
     roi_labels = sorted({roi for pair in roi_pairs.values() if pair for roi in pair})
 
     # Verify it has the expected number of ROIs
     if len(roi_labels) != N_ROIS:
-        print(f"Warning: Expected {N_ROIS} ROIs, but found {len(roi_labels)}.")
-        print("Using detected ROI labels, but results may be incorrect.")
-        # If it can't extract labels, create generic ones
-        if len(roi_labels) == 0:
-            roi_labels = [f"ROI_{i + 1}" for i in range(N_ROIS)]
-            print("Created generic ROI labels.")
+        raise ValueError(f"{ses}: {input_file}: expected {N_ROIS} ROIs, but found {len(roi_labels)}")
 
     # Create a mapping from ROI pairs to matrix indices
     roi_to_index = {roi: i for i, roi in enumerate(roi_labels)}
@@ -82,10 +85,10 @@ def create_individual_matrices(input_file: Path, output_dir: Path, ses: str, out
     # Verify the data has the expected number of columns
     actual_connections = len(column_names)
     if actual_connections != expected_connections:
-        print(
-            f"Warning: Expected {expected_connections} connections for {N_ROIS} ROIs, but found {actual_connections}."
+        logger.warning(
+            f"{ses}: {input_file.name}: expected {expected_connections} connections for {N_ROIS} ROIs, "
+            f"but found {actual_connections}. Continuing with processing, but results may be incorrect."
         )
-        print("Continuing with processing, but results may be incorrect.")
 
     # Process each subject
     print(f"Processing {len(subjects)} subjects...")
@@ -118,6 +121,8 @@ def create_individual_matrices(input_file: Path, output_dir: Path, ses: str, out
 
 def main() -> None:
     """Split the group SC and Fisher z FC matrices into individual matrices for each session."""
+    setup_logging(debug=DEBUG)
+
     sc_group_file = MATRIX_CSV.format(label=ALL_TO_ALL_LABEL)
     fc_group_file = MATRIX_CSV.format(label=FISHER_Z_PREFIX + ALL_TO_ALL_LABEL)
 

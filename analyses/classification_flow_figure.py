@@ -61,17 +61,17 @@ def draw_flow(ns: Dict[str, int]) -> None:
     fontsize = 8
 
     def box(cx: float, cy: float, w: float, h: float, text: str) -> tuple[float, float, float]:
-        """Draw a centred text box.
+        """Draw a centered text box.
 
         Args:
-            cx: Box centre x.
-            cy: Box centre y.
+            cx: Box center x.
+            cy: Box center y.
             w: Box width.
             h: Box height.
             text: Box label.
 
         Returns:
-            Centre x, centre y and height, for connecting arrows.
+            Center x, center y, and height for connecting arrows.
         """
         ax.add_patch(mpatches.FancyBboxPatch((cx - w / 2, cy - h / 2), w, h, boxstyle="square,pad=0", **box_style))
         ax.text(cx, cy, text, ha="center", va="center", fontsize=fontsize, multialignment="center")
@@ -117,7 +117,7 @@ def draw_flow(ns: Dict[str, int]) -> None:
     ax.plot([fu[1][0], bl_no[0]], [mid, mid], **line_kw)
     ax.annotate("", xy=(final_no[0], y1), xytext=(final_no[0], mid), arrowprops=arrow_kw)
 
-    # Criteria box sized to the text, centred under the diagram
+    # Criteria box sized to the text and centered under the diagram
     crit_w = 6.5
     crit_x = 4.05 - crit_w / 2
     ax.add_patch(

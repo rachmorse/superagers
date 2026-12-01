@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plot group-averaged SC, FC and SFC for the SFC explanatory figure."""
+"""Plot group-averaged SC, FC, and SFC for the SFC explanatory figure."""
 
 import sys
 from collections.abc import Callable
@@ -39,8 +39,8 @@ def sc_path(subject: str, ses: str) -> Path:
     """Return the structural connectivity matrix path.
 
     Args:
-        subject: Subject ID, e.g. "sub-1023".
-        ses: Session ID, e.g. "ses-01".
+        subject: Subject ID (e.g., "sub-1023").
+        ses: Session ID (e.g., "ses-01").
 
     Returns:
         Path to the subject's SC matrix CSV.
@@ -52,8 +52,8 @@ def fc_path(subject: str, ses: str) -> Path:
     """Return the Fisher-z functional connectivity matrix path.
 
     Args:
-        subject: Subject ID, e.g. "sub-1023".
-        ses: Session ID, e.g. "ses-01".
+        subject: Subject ID (e.g., "sub-1023").
+        ses: Session ID (e.g., "ses-01").
 
     Returns:
         Path to the subject's FC matrix CSV.
@@ -65,8 +65,8 @@ def sfc_path(subject: str, ses: str) -> Path:
     """Return the structure-function coupling vector path.
 
     Args:
-        subject: Subject ID, e.g. "sub-1023".
-        ses: Session ID, e.g. "ses-01".
+        subject: Subject ID (e.g., "sub-1023").
+        ses: Session ID (e.g., "ses-01").
 
     Returns:
         Path to the subject's SFC CSV.
@@ -103,7 +103,7 @@ def group_mean(
     load_fn: Callable[[Path], np.ndarray],
     label: str,
 ) -> np.ndarray:
-    """Average data across all subjects and sessions, skipping missing files.
+    """Average data across all subjects and the sessions in SESSIONS_TO_AVERAGE and skip missing files.
 
     Args:
         path_fn: Maps (subject, session) to a file path.
@@ -126,13 +126,13 @@ def group_mean(
 def load_or_compute_group_means(cache_path: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Load cached group means, or compute and cache them.
 
-    Delete the cache file to recompute, e.g. after the subject list changes.
+    Delete the cache file to recompute (e.g., after the subject list changes).
 
     Args:
         cache_path: Path to the .npz cache file.
 
     Returns:
-        Group mean SC matrix, FC matrix and SFC vector.
+        Group mean SC matrix, FC matrix, and SFC vector.
     """
     if cache_path.exists():
         print(f"Loading cached group means from {cache_path}")
@@ -156,7 +156,7 @@ def style_panel(
     ticks: np.ndarray,
     is_matrix: bool = True,
 ) -> Colorbar:
-    """Add the title, region axes and colorbar to one panel.
+    """Add the title, region axes, and colorbar to one panel.
 
     Args:
         fig: Figure holding the panel.

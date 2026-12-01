@@ -165,13 +165,13 @@ def extract_feature_type(feature: str) -> str:
         feature: Raw feature name from the CSV.
 
     Returns:
-        "slope" if the feature ends with _slope, otherwise "baseline".
+        "slope" if the feature ends with _slope and "baseline" otherwise.
     """
     return "slope" if feature.endswith("_slope") else "baseline"
 
 
 def make_short_label(feature: str, is_slope_model: bool = False) -> str:
-    """Shorten a ROI feature name for use as an axis tick label.
+    """Shorten an ROI feature name for use as an axis tick label.
 
     Includes the trailing parcel index (e.g., ``_7``) in parentheses
     to keep every label unambiguous.

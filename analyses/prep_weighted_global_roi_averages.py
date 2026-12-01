@@ -1,4 +1,4 @@
-"""Compute voxel-weighted global, sensory, heteromodal and network SFC averages for analyses.R."""
+"""Compute voxel-weighted global, sensory, heteromodal, and network SFC averages for analyses.R."""
 
 import sys
 from collections import Counter
@@ -52,10 +52,10 @@ def network_from_roi(name: str) -> str:
     """Get the Schaefer network name from an ROI label.
 
     Args:
-        name: ROI label (e.g. 7Networks_LH_Vis_1).
+        name: ROI label (e.g., 7Networks_LH_Vis_1).
 
     Returns:
-        Network name (e.g. "Vis"), or "" if the label has no network part.
+        Network name (e.g., "Vis"), or "" if the label has no network part.
     """
     parts = str(name).split("_")
     return parts[NETWORK_FIELD] if len(parts) > NETWORK_FIELD else ""
@@ -98,7 +98,7 @@ def get_sfc_sensory_hmod_means(df: pd.DataFrame, subject: str, ses: str) -> Tupl
         ses: Session ID.
 
     Returns:
-        Tuple of (sensory_mean, hmod_mean), where each is the weighted mean of
+        Tuple of (sensory_mean, hmod_mean). Each is the weighted mean of
         `pearson_rho` for the respective ROI rows.
     """
     valid = _prepare_weighted_df(df, subject, ses)
@@ -141,7 +141,7 @@ def get_sfc_network_means(
         df: DataFrame with columns "ROI_name" and "pearson_rho".
         subject: Subject ID.
         ses: Session ID.
-        networks: Network names to compute means for (e.g. "Vis", "Default").
+        networks: Network names to compute means for (e.g., "Vis", "Default").
 
     Returns:
         Dict mapping each requested network name to its weighted mean `pearson_rho`.
@@ -215,7 +215,7 @@ def _prepare_weighted_df(df: pd.DataFrame, subject: str, ses: str) -> pd.DataFra
 
 @lru_cache(maxsize=None)
 def _get_schaefer_label_to_count() -> Dict[str, int]:
-    """Fetch Schaefer atlas info and return mapping of ROI label to voxel count, with caching.
+    """Fetch Schaefer atlas info and return mapping of ROI label to voxel count with caching.
 
     Returns:
         Voxel count for each Schaefer ROI label.
@@ -244,7 +244,7 @@ def _get_schaefer_label_to_count() -> Dict[str, int]:
 
 @lru_cache(maxsize=None)
 def _get_subcort_counts(subject: str, ses: str) -> Counter:
-    """Get voxel counts for subcortical regions from aseg.mgz for the given subject/session, with caching.
+    """Get voxel counts for subcortical regions from aseg.mgz for the given subject/session with caching.
 
     Args:
         subject: Subject ID.
@@ -263,7 +263,7 @@ def _get_subcort_counts(subject: str, ses: str) -> Counter:
 
 
 def sfc_summary(sfc_csv: Path, subject: str, ses: str) -> Dict[str, float]:
-    """Compute the weighted global, sensory, heteromodal and network SFC means for one session.
+    """Compute the weighted global, sensory, heteromodal, and network SFC means for one session.
 
     Args:
         sfc_csv: Path to the subject's SFC CSV.
@@ -271,7 +271,7 @@ def sfc_summary(sfc_csv: Path, subject: str, ses: str) -> Dict[str, float]:
         ses: Session ID.
 
     Returns:
-        Output columns for the session and their values, all NaN if the SFC file is missing.
+        Output columns for the session and their values (all NaN if the SFC file is missing).
     """
     tp = "1" if ses == "ses-01" else "2"
     columns = [f"sfc_tp{tp}_weighted_mean", f"sfc_sensory_{tp}", f"sfc_hmod_{tp}"] + [

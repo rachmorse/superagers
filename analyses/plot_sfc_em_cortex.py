@@ -92,7 +92,7 @@ def fmt_pfdr(p_fdr: float) -> str:
         p_fdr: FDR-corrected p-value.
 
     Returns:
-        "<0.001" below 0.001, and three decimals otherwise.
+        "<0.001" below 0.001 and three decimals otherwise.
     """
     return "<0.001" if p_fdr < 0.001 else f"{p_fdr:.3f}"
 

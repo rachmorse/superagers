@@ -144,7 +144,7 @@ def session_difference(atlas: Atlas, ses: str, label_type: str) -> pd.Series:
     Args:
         atlas: Parcellation (e.g., "schaefer200").
         ses: Session ID (format: ses-01).
-        label_type: "long" for longitudinally defined superagers, otherwise that session's label.
+        label_type: "long" for longitudinally defined superagers or that session's label otherwise.
 
     Returns:
         Mean Fisher-z difference per ROI, named after the session.
@@ -186,7 +186,7 @@ def render_views(diff: pd.Series, atlas: Atlas) -> list[Path]:
     """Render the four cortical and two subcortical views of a difference map.
 
     Args:
-        diff: ROI-indexed difference values, cortical and subcortical.
+        diff: ROI-indexed cortical and subcortical difference values.
         atlas: Parcellation used to project cortical ROIs onto fsaverage5.
 
     Returns:

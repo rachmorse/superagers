@@ -133,7 +133,7 @@ def positive_scores(model: Pipeline, X: np.ndarray) -> np.ndarray:
 def prep_data(
     subjects: List[str], demographic_data: pd.DataFrame, connectivity_type: str
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Extract features, superager status and covariates for each subject.
+    """Extract features, superager status, and covariates for each subject.
 
     Args:
         subjects: List of subject IDs to process.

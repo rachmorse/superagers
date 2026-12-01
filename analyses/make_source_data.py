@@ -53,7 +53,7 @@ Block = tuple[str, pd.DataFrame, bool]  # (title, table, write index)
 
 
 def figure_1() -> list[Block]:
-    """Group-mean structure-function coupling, structural and functional connectivity at baseline.
+    """Group-mean structure-function coupling, structural connectivity, and functional connectivity at baseline.
 
     Returns:
         One block per panel.
@@ -151,7 +151,7 @@ SHEETS = {  # Sheet name -> (figure title, block builder)
 
 
 def write_sheet(writer: pd.ExcelWriter, name: str, heading: str, blocks: list[Block]) -> None:
-    """Write a figure's blocks down one sheet, each under a bold title.
+    """Write a figure's blocks down one sheet with each under a bold title.
 
     Args:
         writer: Open Excel writer.

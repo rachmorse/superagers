@@ -47,7 +47,7 @@ SUBJECTS: List[str] = [TEST_SUBJECT] if TEST_SUBJECT else SUBJECTS_FILE.read_tex
 SUPERAGER_CSV = DATA_DIR / "superager.csv"  # Superager classification per timepoint
 COHORTS: List[Literal["bbhi", "bbhi senior"]] = ["bbhi", "bbhi senior"]
 SESSIONS: List[Literal["ses-01", "ses-02"]] = ["ses-01", "ses-02"]
-BBHI_MIN_ID = 6000  # BBHI IDs are above this, BBHI senior IDs below
+BBHI_MIN_ID = 6000  # BBHI IDs are above this and BBHI senior IDs below
 
 # Software
 FSL_DIR = Path("/vol/software/fsl_6_0_4")
@@ -79,7 +79,7 @@ TRACTOGRAM_DIRS: Dict[str, Path] = {
     "bbhi senior": SENIOR_MRI / "tracto_SIFT2",
 }
 
-# Outputs: unsuffixed folders are the original run, each atlas writes to its own suffixed folders
+# Outputs: unsuffixed folders are the original run. Each atlas writes to its own suffixed folders
 ROOT = Path("/home/rachel/Desktop/schaefer_analysis")
 
 # Logging
@@ -87,7 +87,7 @@ LOG_ROOT = Path(__file__).resolve().parent / "logs"  # One subfolder per code fo
 DEBUG: bool = os.environ.get("DEBUG") == "1"  # Show debug messages
 
 # Masks: per-subject files relative to MASK_ROOT / ses / subject (SHARED_MASK_ROOT for subcortical and transform files)
-# Subcortical masks and DWI registrations are atlas-independent, so all atlases reuse the ones in fsaverage
+# Subcortical masks and DWI registrations do not depend on the atlas. All atlases reuse the ones in fsaverage
 SHARED_MASK_ROOT = ROOT / "fsaverage"
 MASK_ROOT = SHARED_MASK_ROOT if ATLAS == "schaefer200" else ROOT / f"fsaverage_{ATLAS}"
 ANNOT_DIR = Path(__file__).resolve().parent / "fsaverage_masks"  # Schaefer annot files
@@ -145,7 +145,7 @@ def cohort_from_id(subject: str) -> str:
     """Get a subject's cohort from their ID.
 
     Args:
-        subject: Subject ID, with or without the "sub-" prefix (e.g. "sub-1014" or "1014").
+        subject: Subject ID with or without the "sub-" prefix (e.g., "sub-1014" or "1014").
 
     Returns:
         "bbhi" or "bbhi senior".
@@ -156,11 +156,11 @@ def cohort_from_id(subject: str) -> str:
 def reconall_subject_dir(subject: str, ses: str, cohort: str) -> Path:
     """Get a subject's recon-all folder.
 
-    BBHI folders end in _run-01, BBHI senior folders do not.
+    BBHI folders end in _run-01. BBHI senior folders do not.
 
     Args:
-        subject: Subject ID (e.g. "sub-1014").
-        ses: Session label (e.g. "ses-01").
+        subject: Subject ID (e.g., "sub-1014").
+        ses: Session label (e.g., "ses-01").
         cohort: Cohort name ("bbhi" or "bbhi senior").
 
     Returns:
@@ -173,11 +173,11 @@ def reconall_subject_dir(subject: str, ses: str, cohort: str) -> Path:
 def resting_native_dir(subject: str, ses: str, cohort: str) -> Path:
     """Get the folder holding a subject's T1-space BOLD images and FD file.
 
-    BBHI has a separate root directory per session, BBHI senior has session subfolders.
+    BBHI has a separate root directory per session. BBHI senior has session subfolders.
 
     Args:
-        subject: Subject ID (e.g. "sub-1014").
-        ses: Session label (e.g. "ses-01").
+        subject: Subject ID (e.g., "sub-1014").
+        ses: Session label (e.g., "ses-01").
         cohort: Cohort name ("bbhi" or "bbhi senior").
 
     Returns:

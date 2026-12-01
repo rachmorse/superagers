@@ -28,7 +28,7 @@ def load_pair(features: str) -> pd.DataFrame:
     """Merge elastic net and SVM importance for one feature set.
 
     Args:
-        features: "t1" or "t1_slope"
+        features: "t1" or "t1_slope".
 
     Returns:
         One row per feature with elastic net and SVM importance.
@@ -43,10 +43,10 @@ def plot_panel(ax: plt.Axes, df: pd.DataFrame, title: str, letter: str) -> None:
     """Scatter one feature set colored by network.
 
     Args:
-        ax: Axes to draw on
-        df: Output of load_pair
-        title: Panel title
-        letter: Panel letter
+        ax: Axes to draw on.
+        df: Output of load_pair.
+        title: Panel title.
+        letter: Panel letter.
     """
     x, y = df["perm_importance_mean_en"], df["perm_importance_mean_svm"]
     lo, hi = min(x.min(), y.min()), max(x.max(), y.max())
@@ -108,8 +108,8 @@ def feature_agreement(df: pd.DataFrame, features: str) -> Dict[str, Any]:
     """Summarize how closely the two models agree on feature importance.
 
     Args:
-        df: Output of load_pair
-        features: "t1" or "t1_slope"
+        df: Output of load_pair.
+        features: "t1" or "t1_slope".
 
     Returns:
         Spearman rho, feature count, and how many top TOP_N features both models share.

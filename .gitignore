@@ -1,4 +1,4 @@
-# Ignore .ds_store
+# Ignore .DS_Store
 .DS_Store
 *.out
 *.pyc

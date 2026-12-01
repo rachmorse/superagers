@@ -23,14 +23,14 @@ from config import (
 
 
 def flatten_connectivity_csv(matrix_csv: Path, measure_col: str = "pearson_rho") -> pd.DataFrame:
-    """Reads an NxN connectivity CSV (214x214) and flattens it into a long DataFrame.
+    """Reads an NxN connectivity CSV (214x214 or 414x414) and flattens it into a long DataFrame.
 
-    Takes the row-wise mean to match the format of SFC data which takes the rho
-    of each ROI connection in the row, weighing them the same.
+    Takes the row-wise mean to match the format of SFC data. SFC takes the rho
+    of each ROI connection in the row and weighs them the same.
 
     Args:
         matrix_csv: Path to the NxN CSV.
-        measure_col: Name for the connectivity measure (e.g. "sc_value", "fc_value").
+        measure_col: Name for the connectivity measure (e.g., "sc_value", "fc_value").
 
     Returns:
         DataFrame with columns ["ROI_name", measure_col].

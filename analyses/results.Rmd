@@ -41,7 +41,7 @@ base_table <- function(df, spec) {
                        width = if (knitr::is_html_output()) 0.6 else 1)
 }
 
-# Write the numbered title (same style as figures), then the table
+# Write the numbered title (same style as figures) then the table
 finish_table <- function(ft, title) {
   title_block(title)
   flextable_to_rmd(ft)
@@ -78,7 +78,7 @@ ref <- function(key) {
 # Title
 caption_title <- function(key, text) sprintf("**%s.** %s", ref(key), text)
 
-# Absolute path so images render in both HTML and Word
+# Absolute path to make images render in both HTML and Word
 FIG_DIR <- normalizePath("figures")
 
 # Figure files in FIG_DIR
@@ -146,7 +146,7 @@ fmt_p <- function(p, digits = 4) {
   paste0("=", formatC(p, format = "f", digits = digits))
 }
 
-# p-value for table cells, with significance stars
+# p-value for table cells with significance stars
 fmt_p_star <- function(p, digits = 4) {
   p <- as.numeric(p)[1]
   if (is.na(p)) return("")
@@ -282,7 +282,7 @@ model_row <- function(type, features, model) {
        Permutations   = as.character(x$n_perm))
 }
 
-# Connectivity type heading, then its baseline and annual change rows
+# Connectivity type heading followed by its baseline and annual change rows
 model_table <- function(model) {
   bind_rows(lapply(names(CONNECTIVITY_LABELS), function(type) {
     bind_rows(list(Model = CONNECTIVITY_LABELS[[type]], `AUC (95% CI)` = "", `p-value` = "", pFDR = "", Permutations = ""),
@@ -362,7 +362,7 @@ type_labels <- c(
 
 ATLAS_LABELS <- c(schaefer200 = "Schaefer 200", schaefer400 = "Schaefer 400")
 
-# Outcome header, then one block of network rows per atlas
+# Outcome header followed by one block of network rows per atlas
 lme_section <- function(res_by_atlas, model, header, suffix = "") {
   bind_rows(
     hdr_row(header),
@@ -393,7 +393,7 @@ lme_table <- function(res_by_atlas, change = FALSE) {
   }
 }
 
-# Headings full width: outcome, then atlas, then indented network rows
+# Full-width outcome and atlas headings followed by indented network rows
 render_lme_table <- function(tbl, title) {
   is_heading <- tbl$`Coefficient (95% CI)` == ""
   level <- ifelse(tbl$Region %in% type_labels, 0,

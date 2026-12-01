@@ -1,5 +1,6 @@
 """Compute regional structure-function coupling from each subject's SC and Fisher z FC matrices."""
 
+import logging
 import sys
 from pathlib import Path
 from typing import Dict, List, Tuple, Union
@@ -10,6 +11,8 @@ from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import (
+    COHORTS,
+    DEBUG,
     FC_MATRIX_FISHER_Z,
     FC_ROOT,
     INDIVIDUAL_MATRIX_DIR,
@@ -21,37 +24,51 @@ from config import (
     SFC_INDIVIDUAL_DIR,
     SFC_ROOT,
     SUBJECTS,
+    cohort_from_id,
 )
+from log_utils import setup_logging
+from pipeline_utils import record_summary
 
 SAVE_RAW = True  # Save Pearson's rho
 SAVE_FISHER_Z = True  # Also save the Fisher z-transformed rho
 
 Coupling = Dict[str, Union[str, np.ndarray, List[str]]]
 
+logger = logging.getLogger(__name__)
+
 
 def get_subjects_to_process(
-    output_folder: Path, ses: str, functional_dir: Path, structural_dir: Path, require_fisher_z: bool = False
+    output_folder: Path,
+    ses: str,
+    cohort: str,
+    functional_dir: Path,
+    structural_dir: Path,
+    require_fisher_z: bool = False,
 ) -> Tuple[List[str], List[str]]:
     """Generate a list of subjects to process.
 
-    Subjects are processed if they have a structural and functional matrix and do not have
-    coupling for the specified timepoint.
+    Subjects are processed if they belong to the given cohort, have a structural and functional matrix,
+    and do not have coupling for the specified timepoint.
 
     Args:
-        output_folder: Path to the directory coupling results
+        output_folder: Path to the directory with the coupling results.
         ses: Session ID (format: ses-01).
+        cohort: Cohort to keep (e.g., 'bbhi').
         functional_dir: Path to the directory containing functional connectivity matrices.
         structural_dir: Path to the directory containing structural connectivity matrices.
         require_fisher_z: If True, only consider subjects that are missing the Fisher z-transformed coupling file as
             needing processing. If False, only consider subjects missing the raw coupling file.
 
     Returns:
-        List of subject IDs to process, list of already processed subject IDs.
+        List of subject IDs to process and list of already processed subject IDs.
     """
     subjects_to_process = []
     already_processed = []
 
     for subject in SUBJECTS:
+        if cohort_from_id(subject) != cohort:
+            continue
+
         func_conn_path = functional_dir / FC_MATRIX_FISHER_Z.format(subject=subject, ses=ses)
         struct_conn_path = structural_dir / SC_MATRIX.format(subject=subject, ses=ses)
         output_file_path = output_folder / SFC_FILE.format(subject=subject, ses=ses)
@@ -68,7 +85,7 @@ def get_subjects_to_process(
         elif struct_conn_path.exists() and not func_conn_path.exists():
             print(f"Functional connectivity matrix not found for {subject} {ses} likely due to scrubbing exclusion.")
         elif not struct_conn_path.exists():
-            print(f"Structural connectivity matrix not found for {subject} {ses}.")
+            logger.warning(f"{subject} {ses}: structural connectivity matrix not found: {struct_conn_path}")
 
     return subjects_to_process, already_processed
 
@@ -79,13 +96,13 @@ def calculate_structure_function_coupling(
     """Calculate structure-function coupling for each ROI.
 
     Args:
-        structural_dir: Directory containing structural connectivity matrices
-        functional_dir: Directory containing functional connectivity matrices
-        subject: Subject identifier
-        ses: Timepoint
+        structural_dir: Directory containing structural connectivity matrices.
+        functional_dir: Directory containing functional connectivity matrices.
+        subject: Subject identifier.
+        ses: Timepoint.
 
     Returns:
-        Dictionary containing coupling results
+        Dictionary containing coupling results.
 
     Raises:
         ValueError: If the structural and functional matrices have different dimensions.
@@ -139,10 +156,10 @@ def save_coupling_results(
     """Save coupling results to CSV files.
 
     Args:
-        coupling_dict: The coupling dictionary returned by calculate_structure_function_coupling
-        output_path: Directory to save results
-        save_raw: Whether to save the raw Pearson's rho values
-        save_fisher_z: Whether to save the Fisher z-transformed values
+        coupling_dict: The coupling dictionary returned by calculate_structure_function_coupling.
+        output_path: Directory to save results.
+        save_raw: Whether to save the raw Pearson's rho values.
+        save_fisher_z: Whether to save the Fisher z-transformed values.
     """
     output_path.mkdir(parents=True, exist_ok=True)
 
@@ -161,12 +178,10 @@ def save_coupling_results(
 
 
 def main() -> None:
-    """Compute coupling for every subject that still needs it, for each session."""
-    for ses in SESSIONS:
-        print("--------------------------")
-        print(f"Processing {ses} ...")
-        print("--------------------------")
+    """Compute coupling for every subject that still needs it for each session and cohort."""
+    setup_logging(debug=DEBUG)
 
+    for ses in SESSIONS:
         structural_dir = SC_ROOT / ses / INDIVIDUAL_MATRIX_DIR
         functional_dir = FC_ROOT / ses / INDIVIDUAL_MATRIX_DIR
         output_dir = SFC_ROOT / ses / SFC_INDIVIDUAL_DIR
@@ -174,21 +189,35 @@ def main() -> None:
         # Make sure the output directory exists
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        subjects_to_process, already_processed = get_subjects_to_process(
-            output_dir,
-            ses,
-            functional_dir,
-            structural_dir,
-            require_fisher_z=SAVE_FISHER_Z,
-        )
-        print(f"Number of subjects already processed: {len(already_processed)}")
-        print(f"Number of subjects to process: {len(subjects_to_process)}")
+        for cohort in COHORTS:
+            print("--------------------------")
+            print(f"Processing {cohort} {ses} ...")
+            print("--------------------------")
 
-        for subject in subjects_to_process:
-            # Calculate structure-function coupling for the specified ses
-            results = calculate_structure_function_coupling(structural_dir, functional_dir, subject, ses)
+            subjects_to_process, already_processed = get_subjects_to_process(
+                output_dir,
+                ses,
+                cohort,
+                functional_dir,
+                structural_dir,
+                require_fisher_z=SAVE_FISHER_Z,
+            )
+            print(f"Number of subjects already processed: {len(already_processed)}")
+            print(f"Number of subjects to process: {len(subjects_to_process)}")
 
-            save_coupling_results(results, output_dir, save_raw=SAVE_RAW, save_fisher_z=SAVE_FISHER_Z)
+            failed = []
+            for subject in subjects_to_process:
+                try:
+                    # Calculate structure-function coupling for the specified ses
+                    results = calculate_structure_function_coupling(structural_dir, functional_dir, subject, ses)
+
+                    save_coupling_results(results, output_dir, save_raw=SAVE_RAW, save_fisher_z=SAVE_FISHER_Z)
+                except Exception as e:
+                    logger.exception(f"{subject} {ses}: computing coupling failed: {e!s}")
+                    failed.append(subject)
+
+            if subjects_to_process:
+                record_summary(__file__, cohort, ses, len(subjects_to_process) - len(failed), failed)
 
 
 if __name__ == "__main__":

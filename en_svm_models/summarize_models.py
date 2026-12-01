@@ -60,10 +60,10 @@ def bh_fdr(pvals: Iterable[float]) -> List[float]:
 
 
 def collect_results() -> pd.DataFrame:
-    """Collect AUC, DeLong CI, p-value and permutations run for each model.
+    """Collect AUC, DeLong CI, p-value, and permutations run for each model.
 
     Returns:
-        One row per model, connectivity type and feature set.
+        One row per model, connectivity type, and feature set.
     """
     rows = []
     for model, model_prefix in ML_MODEL_PREFIXES.items():
@@ -97,7 +97,7 @@ def collect_results() -> pd.DataFrame:
 def main() -> None:
     """Save and print each model's results with FDR-adjusted p-values."""
     df = collect_results()
-    # Correct within each model type (e.g. SVM or elastic net)
+    # Correct within each model type (e.g., SVM or elastic net)
     df["p_fdr"] = df.groupby("model")["p_value"].transform(bh_fdr)
     df.to_csv(OUTPUT_CSV, index=False)
     print(df.to_string(index=False))

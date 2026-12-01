@@ -26,7 +26,7 @@ SFC_DATA_CSV <- "all_sfc_data_%s_%s.csv"  # Session, atlas
 WEIGHTED_AVERAGES_CSV <- "weighted_global_roi_averages_%s.csv"  # Atlas
 LME_CSV <- "lme_results.csv"
 
-# SFC networks short name
+# Short SFC network names
 NETWORKS <- c(
   global = "sfc_weighted_mean",
   hmod = "sfc_hmod",
@@ -133,7 +133,7 @@ load_atlas_data <- function(raw_data, atlas) {
     left_join(sfc_wide(sfc_data_2, 2), by = "id") %>%
     calc_annual_change(NETWORKS)
 
-  # Build master long df, keeping baseline age as a covariate
+  # Build master long df keeping baseline age as a covariate
   timepoint_cols <- names(data_wide)[grepl("_(1|2)$", names(data_wide))]
   data_wide %>%
     pivot_longer(
@@ -298,7 +298,7 @@ fit_lme_models <- function(data_long) {
   })
 }
 
-# One row per model type x network, for printing
+# One row per model type x network for printing
 summarise_lme <- function(atlas_results) {
   bind_rows(lapply(names(atlas_results), function(type) {
     fits <- atlas_results[[type]]

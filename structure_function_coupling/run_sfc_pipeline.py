@@ -19,7 +19,7 @@ SCRIPTS: List[str] = [
 
 
 def main() -> None:
-    """Run each coupling script in order and stop at the first failure."""
+    """Run each coupling script in order, stop at the first failure, and print the summary of all scripts."""
     run_pipeline(
         __file__,
         SCRIPTS,
@@ -29,6 +29,7 @@ def main() -> None:
         name="structure-function coupling",
         log_name="sfc",
         stop_on_failure=True,  # Coupling needs the individual matrices
+        summary=True,
     )
 
 

@@ -44,7 +44,7 @@ def prepare_directories(root_dir: Path, session: str, subdir_types: List[str]) -
 def compute_functional_connectivity(
     subject_id: str, timeseries: np.ndarray, output_dir: Path, ses: str, combined_labels: List[str]
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Compute the connectivity matrix for all ROIs and each network, save them to CSV files.
+    """Compute the connectivity matrices for all ROIs and each network and save them to CSV files.
 
     Args:
         subject_id: Subject ID.
@@ -54,7 +54,7 @@ def compute_functional_connectivity(
         combined_labels: List of ROI labels, in the same order as the timeseries columns.
 
     Returns:
-        The full connectivity and fisher z-transformed matrices.
+        The full connectivity and Fisher z-transformed matrices.
     """
     # Extract ROI names and networks using the combined labels
     network_mappings = create_network_mappings(combined_labels)
@@ -73,7 +73,6 @@ def compute_functional_connectivity(
 
             # Extract the structure name without "Left" or "Right" prefix
             if ":" in label:
-                # Extract structure name and remove "Left" or "Right" prefix
                 structure_name = label.split(":")[1].strip()
                 if "Left" in structure_name:
                     structure_name = structure_name.replace("Left", "").strip()
@@ -147,7 +146,7 @@ def compute_and_save_connectivity(
         output_dir: Directory where the connectivity data will be saved.
 
     Returns:
-        The connectivity and fisher z-transformed matrices.
+        The connectivity and Fisher z-transformed matrices.
     """
     correlation_measure = ConnectivityMeasure(kind="correlation", standardize=False)
     connectivity_matrix = correlation_measure.fit_transform([timeseries])[0]
@@ -158,7 +157,7 @@ def compute_and_save_connectivity(
     # Apply Fisher z-transformation
     fisher_z_matrix = fisher_transform(connectivity_matrix)
 
-    # Fisher z saved first so the all_to_all_roi CSV that marks a subject as done is written last
+    # Fisher z saved first because the all_to_all_roi CSV that marks a subject as done must be written last
     save_connectivity_data(subject_id, FISHER_Z_PREFIX + label, fisher_z_matrix, roi_names, output_dir)
     save_connectivity_data(subject_id, label, connectivity_matrix, roi_names, output_dir)
 
@@ -184,7 +183,7 @@ def create_network_mappings(labels: List[str]) -> Dict[str, List[int]]:
         # For Schaefer atlas regions (format: 7Networks_LH_Vis_1)
         if label.startswith("7Networks_"):
             parts = label.split("_")
-            # Extract network name (e.g., "Vis", "SomMot", etc.)
+            # Extract network name (e.g., "Vis", "SomMot")
             network_name = parts[NETWORK_FIELD] if len(parts) > NETWORK_FIELD else "Other"
 
         # For subcortical regions (format: Subcortical 202: Left Caudate)
@@ -209,7 +208,7 @@ def create_network_mappings(labels: List[str]) -> Dict[str, List[int]]:
 def save_csv(dataframe: pd.DataFrame, file_path: Path) -> None:
     """Save a DataFrame to a CSV file.
 
-    Appends without header if the file exists (e.g. subs have already been processed).
+    Appends without header if the file exists (e.g., subs have already been processed).
     Subjects already in the file are skipped.
 
     Args:
@@ -261,7 +260,7 @@ def visualize_fc_data(
         connectivity_matrix: The connectivity matrix to be visualized.
         output_directory: Directory where the plot will be saved.
         ses: Session / timepoint.
-        is_fisher_z: Whether the matrix is Fisher Z-transformed.
+        is_fisher_z: Whether the matrix is Fisher z-transformed.
     """
     # Visualize connectivity matrix
     plt.figure(figsize=(10, 8))
@@ -272,7 +271,7 @@ def visualize_fc_data(
     plt.ylabel("Regions")
     plt.grid(False)
 
-    # Determine plot path based on Fisher Z transformation
+    # Determine plot path based on Fisher z transformation
     if is_fisher_z:
         plot_filename = f"{subject_id}_{ses}_fisher_z_all_to_all_roi_matrix.png"
     else:
@@ -286,6 +285,6 @@ def visualize_fc_data(
     plot_path = visualization_dir / plot_filename
     plt.savefig(plot_path)
 
-    # Show after saving so the saved figure is not blank
+    # Show after saving because showing first leaves the saved figure blank
     plt.show()
     plt.close()
