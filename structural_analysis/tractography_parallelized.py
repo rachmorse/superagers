@@ -32,25 +32,30 @@ from config import (
     TRACTOGRAM_DIRS,
     TRACTOGRAPHY_WD,
 )
+from log_utils import run_log_path, setup_logging
+from pipeline_utils import StepError, summary_entry, summary_text
 
 JOBS = 1  # Subjects run at the same time
 THREADS = 20  # CPU threads per subject for MRtrix (total cores used = JOBS * THREADS)
-TEST_SUBJECTS: Optional[Set[str]] = None  # e.g. {"sub-1014_ses-01"} to run only those
+TEST_SUBJECTS: Optional[Set[str]] = None  # Run only these (e.g., {"sub-1014_ses-01"})
+DEBUG: bool = False  # Show debug messages
 
-SCRIPT_DIR = Path(__file__).resolve().parent  # holds spm_coregister_parcellation.m and logs/
+SCRIPT_DIR = Path(__file__).resolve().parent  # holds spm_coregister_parcellation.m
 
 BVAL = "BVAL_concat_APPA.bval"
 BVEC = "BVEC_concat_APPA.bvec"
 DWI_BRAIN_MASK = "T1w_brain_mask_dMRIres.nii.gz"
+
+logger = logging.getLogger(__name__)
 
 
 class SubjectInfo(NamedTuple):
     """A subject-session to process.
 
     Attributes:
-        subject_id: Subject-session ID, e.g. "sub-1014_ses-01".
-        cohort: Cohort key, e.g. "bbhi".
-        ses: Session, e.g. "ses-01".
+        subject_id: Subject-session ID (e.g., "sub-1014_ses-01").
+        cohort: Cohort key (e.g., "bbhi").
+        ses: Session (e.g., "ses-01").
         dti_dir: Directory containing the subject's DTI data.
     """
 
@@ -58,27 +63,6 @@ class SubjectInfo(NamedTuple):
     cohort: str
     ses: str
     dti_dir: Path
-
-
-def setup_logging(output_dir: Path) -> logging.Logger:
-    """Sets up basic logging to file and console.
-
-    Args:
-        output_dir: Directory where the "logs" folder is created.
-
-    Returns:
-        Root logger.
-    """
-    log_dir = output_dir / "logs"
-    log_dir.mkdir(exist_ok=True)
-    log_file = log_dir / f"tractography_processing_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(levelname)s - %(message)s",
-        handlers=[logging.FileHandler(log_file), logging.StreamHandler()],
-    )
-    return logging.getLogger()
 
 
 def setup_environment() -> None:
@@ -102,26 +86,23 @@ def run_command(cmd: Union[str, List[str]], shell: bool = True) -> None:
         shell: Whether to run in a shell.
 
     Raises:
-        subprocess.CalledProcessError: If the command fails.
+        StepError: If the command fails. The message holds the command and its STDOUT and STDERR.
     """
     cmd_str = " ".join(str(c) for c in cmd) if isinstance(cmd, list) else cmd
 
-    logging.info(f"Running command: {cmd_str}")
+    logger.info(f"Running command: {cmd_str}")
 
     try:
         subprocess.run(cmd_str, shell=shell, check=True, executable="/bin/bash", capture_output=True, text=True)
     except subprocess.CalledProcessError as e:
-        logging.error(f"Command failed: {e.cmd}")
-        logging.error(f"STDOUT: {e.stdout}")
-        logging.error(f"STDERR: {e.stderr}")
-        raise
+        raise StepError(f"Command failed: {e.cmd}\nSTDOUT: {e.stdout}\nSTDERR: {e.stderr}") from e
 
 
 def run_mrtrix_step(cmd: List[str], outputs: List[str]) -> None:
     """Runs an MRtrix command unless all its outputs already exist.
 
-    Outputs are written under "_partial" names and renamed once the command finishes,
-    so an interrupted run never leaves a file that looks complete.
+    Outputs are written under "_partial" names and renamed once the command finishes.
+    An interrupted run never leaves a file that looks complete.
 
     Args:
         cmd: Command to run, using the final output paths.
@@ -145,10 +126,10 @@ def run_mrtrix_step(cmd: List[str], outputs: List[str]) -> None:
 def find_recon_all_dir(subject_id: str, cohort: str) -> Optional[Path]:
     """Finds a subject's recon-all directory within its cohort.
 
-    BBHI uses "sub-x_ses-0y_run-01", BBHI senior uses "sub-x_ses-0y".
+    BBHI uses "sub-x_ses-0y_run-01". BBHI senior uses "sub-x_ses-0y".
 
     Args:
-        subject_id: Subject-session ID, e.g. "sub-1014_ses-01".
+        subject_id: Subject-session ID (e.g., "sub-1014_ses-01").
         cohort: Cohort key in RECONALL_DIRS.
 
     Returns:
@@ -188,26 +169,26 @@ def get_subjects_to_process() -> List[SubjectInfo]:
         for ses in SESSIONS:
             dti_dir = DTI_DIRS[(cohort, ses)]
             if not dti_dir.exists():
-                logging.warning(f"DTI directory not found: {dti_dir}")
+                logger.warning(f"{ses}: DTI directory not found: {dti_dir}")
                 continue
 
             for sub_path in dti_dir.glob("sub-*"):
                 subject = SubjectInfo(sub_path.name, cohort, ses, dti_dir)
                 if find_recon_all_dir(subject.subject_id, cohort) is None:
-                    logging.info(f"Skipping {subject.subject_id}, no recon-all found.")
+                    logger.info(f"Skipping {subject.subject_id}, no recon-all found.")
                 elif is_processed(subject):
-                    logging.info(f"Skipping {subject.subject_id}, already processed.")
+                    logger.info(f"Skipping {subject.subject_id}, already processed.")
                 else:
                     subjects.append(subject)
 
     return sorted(subjects, key=lambda s: s.subject_id)
 
 
-def check_inputs(subject: str, input_corr_dwi: Path, fs_dir: Optional[Path]) -> bool:
+def check_inputs(label: str, input_corr_dwi: Path, fs_dir: Optional[Path]) -> bool:
     """Checks if the necessary input files and directories exist.
 
     Args:
-        subject: Subject ID.
+        label: Subject and session for log messages (e.g., "sub-1014 ses-01").
         input_corr_dwi: Path to the eddy corrected DWI data.
         fs_dir: Path to the subject's recon-all directory, or None if not found.
 
@@ -215,10 +196,10 @@ def check_inputs(subject: str, input_corr_dwi: Path, fs_dir: Optional[Path]) -> 
         True if inputs exist, False otherwise.
     """
     if not input_corr_dwi.exists():
-        logging.error(f"{subject}: No eddy corrected data found at {input_corr_dwi}")
+        logger.error(f"{label}: no eddy corrected data found at {input_corr_dwi}")
         return False
     if fs_dir is None:
-        logging.error(f"{subject}: No recon-all directory found")
+        logger.error(f"{label}: no recon-all directory found")
         return False
     return True
 
@@ -251,7 +232,7 @@ def run_coregistration(
     Returns:
         Path to the unzipped eddy corrected DWI data.
     """
-    logging.info(f"{subject}: Structural 2 diff. coregistration")
+    logger.info(f"{subject}: Structural 2 diff. coregistration")
 
     # Copy and unzip eddy data
     run_command(f"cp -f {input_corr_dwi} {wd}_eddy_corrected_data.nii.gz")
@@ -290,7 +271,7 @@ def prepare_brain_mask(subject: str, wd: Path, input_corr_dwi_brain_mask: Path) 
     Raises:
         FileNotFoundError: If the robust T1 mask is missing.
     """
-    logging.info(f"{subject}: using robust T1 mask")
+    logger.info(f"{subject}: using robust T1 mask")
     if not Path(f"{wd}_mask.nii.gz").exists():
         if input_corr_dwi_brain_mask.exists():
             run_command(f"cp {input_corr_dwi_brain_mask} {wd}_mask.nii.gz")
@@ -311,7 +292,7 @@ def run_dwi2response(
         input_corr_vec: Path to the bvec file.
         threads: Number of threads to use.
     """
-    logging.info(f"{subject}: Response Function Estimation")
+    logger.info(f"{subject}: Response Function Estimation")
     responses = [f"{wd}_desc-{tissue}_response.txt" for tissue in ("wm", "gm", "csf")]
     # fmt: off
     run_mrtrix_step([
@@ -327,7 +308,7 @@ def run_dwi2response(
 def run_dwi2fod(
     subject: str, wd: Path, *, dwi_file: str, input_corr_val: Path, input_corr_vec: Path, threads: int
 ) -> None:
-    """Estimates Fibre Orientation Distributions (FODs) using Multi-Shell Multi-Tissue CSD.
+    """Estimates Fiber Orientation Distributions (FODs) using Multi-Shell Multi-Tissue CSD.
 
     Args:
         subject: Subject ID.
@@ -337,7 +318,7 @@ def run_dwi2fod(
         input_corr_vec: Path to the bvec file.
         threads: Number of threads to use.
     """
-    logging.info(f"{subject}: FOD Estimation")
+    logger.info(f"{subject}: FOD Estimation")
     fods = [f"{wd}_desc-{tissue}_fod.mif" for tissue in ("wm", "gm", "csf")]
     # fmt: off
     run_mrtrix_step([
@@ -359,7 +340,7 @@ def run_5ttgen(subject: str, wd: Path) -> None:
         subject: Subject ID.
         wd: Working directory file prefix.
     """
-    logging.info(f"{subject}: 5 Tissues")
+    logger.info(f"{subject}: 5 Tissues")
     five_tt = f"{wd}_fs2diff_coords_aparc+aseg_5TT.nii"
     # fmt: off
     run_mrtrix_step([
@@ -385,7 +366,7 @@ def run_tractography(subject: str, wd: Path, threads: int) -> None:
     tractogram = str(wd.parent / TRACTOGRAM.format(subject=sub, ses=ses))
     weights = str(wd.parent / SIFT2_WEIGHTS.format(subject=sub, ses=ses))
 
-    logging.info(f"{subject}: Tractogram calculation")
+    logger.info(f"{subject}: Tractogram calculation")
     # fmt: off
     run_mrtrix_step([
         "tckgen", f"{wd}_desc-wm_fod.mif",
@@ -399,7 +380,7 @@ def run_tractography(subject: str, wd: Path, threads: int) -> None:
     ], outputs=[tractogram])
     # fmt: on
 
-    logging.info(f"{subject}: SIFT2 filtering")
+    logger.info(f"{subject}: SIFT2 filtering")
     # fmt: off
     run_mrtrix_step([
         "tcksift2", tractogram,
@@ -435,7 +416,7 @@ def cleanup_files(wd: Path) -> None:
         f"{wd}_desc-wm_fod.mif",
     ]
 
-    logging.info(f"Cleaning up intermediate files for {wd.name}")
+    logger.info(f"Cleaning up intermediate files for {wd.name}")
     for f_path in files_to_remove:
         p = Path(f_path)
         if p.exists():
@@ -452,17 +433,18 @@ def process_subject(subject_info: SubjectInfo) -> Tuple[str, bool]:
         Subject ID and whether processing succeeded.
     """
     subject = subject_info.subject_id
+    label = subject.replace("_", " ")  # Subject and session for log messages (e.g., "sub-1014 ses-01")
     id_dir = subject_info.dti_dir / subject
 
     # Create output directory for this subject
     subject_dir = TRACTOGRAPHY_WD / subject
     subject_dir.mkdir(parents=True, exist_ok=True)
 
-    # File prefix for outputs (e.g. /path/to/sub-01/sub-01_dwi_...)
+    # File prefix for outputs (e.g., /path/to/sub-01/sub-01_dwi_...)
     wd = subject_dir / f"{subject}_dwi"
 
     fs_dir = find_recon_all_dir(subject, subject_info.cohort)
-    logging.info(f"{subject}: recon-all directory: {fs_dir}")
+    logger.info(f"{subject}: recon-all directory: {fs_dir}")
 
     # Input files
     input_corr_dwi = id_dir / EDDY_CORRECTED
@@ -470,11 +452,11 @@ def process_subject(subject_info: SubjectInfo) -> Tuple[str, bool]:
     input_corr_vec = id_dir / BVEC
     input_corr_dwi_brain_mask = id_dir / DWI_BRAIN_MASK
 
-    if not check_inputs(subject, input_corr_dwi, fs_dir):
+    if not check_inputs(label, input_corr_dwi, fs_dir):
         return (subject, False)
 
     try:
-        logging.info(f"Working on {subject}...")
+        logger.info(f"Working on {subject}...")
 
         # 1. Coregistration
         input_corr_dwi_temp = run_coregistration(
@@ -519,11 +501,14 @@ def process_subject(subject_info: SubjectInfo) -> Tuple[str, bool]:
         # 7. Cleanup
         cleanup_files(wd)
 
-        logging.info(f"Finished {subject}")
+        logger.info(f"Finished {subject}")
         return (subject, True)
 
+    except StepError as e:
+        logger.error(f"{label}: {e}")
+        return (subject, False)
     except Exception as e:
-        logging.error(f"Error processing {subject}: {e}")
+        logger.exception(f"{label}: processing failed: {e}")
         return (subject, False)
 
 
@@ -535,7 +520,7 @@ def create_dataset_description(output_path: str, spm_path: Path, final_subjects:
         spm_path: The path to the SPM installation directory.
         final_subjects: A string listing the subjects that were processed.
     """
-    # Get the versions of FSL, FreeSurfer, SPM and MRTrix
+    # Get the versions of FSL, FreeSurfer, SPM, and MRtrix
     try:
         with open(os.path.join(os.environ["FSLDIR"], "etc", "fslversion")) as f:
             fsl_version = f.read().strip()
@@ -570,7 +555,7 @@ def create_dataset_description(output_path: str, spm_path: Path, final_subjects:
     hostname = socket.gethostname()
 
     # Get the current user
-    user = getpass.getuser()  # os.getlogin() fails without a terminal (e.g. nohup after logout)
+    user = getpass.getuser()  # os.getlogin() fails without a terminal (e.g., nohup after logout)
 
     description = {
         "Name": "Tractography Output " + current_date,
@@ -600,7 +585,7 @@ def create_dataset_description(output_path: str, spm_path: Path, final_subjects:
             json.dump(description, f, indent=2)
         print(f"Successfully created {output_file}")
     except Exception as e:
-        print(f"Error creating dataset_description.json: {e}")
+        logger.exception(f"Error creating dataset_description.json: {e}")
 
 
 def log_subject_counts(subjects: List[SubjectInfo]) -> None:
@@ -612,39 +597,34 @@ def log_subject_counts(subjects: List[SubjectInfo]) -> None:
     session_counts = Counter(s.ses for s in subjects)
     cohort_counts = Counter(s.cohort for s in subjects)
 
-    logging.info(f"Found {len(subjects)} subjects to process")
+    logger.info(f"Found {len(subjects)} subjects to process")
     for ses in SESSIONS:
-        logging.info(f"  {ses}: {session_counts[ses]}")
+        logger.info(f"  {ses}: {session_counts[ses]}")
     for cohort in COHORTS:
-        logging.info(f"  {cohort}: {cohort_counts[cohort]}")
-    logging.info(f"Parallel Jobs: {JOBS}, Threads per Job: {THREADS}")
+        logger.info(f"  {cohort}: {cohort_counts[cohort]}")
+    logger.info(f"Parallel Jobs: {JOBS}, Threads per Job: {THREADS}")
 
 
-def log_summary(results: List[Tuple[str, bool]]) -> List[str]:
-    """Prints which subjects succeeded or failed.
+def log_summary(subjects: List[SubjectInfo], results: List[Tuple[str, bool]]) -> List[str]:
+    """Logs the success/failure counts for each cohort and session in the same summary the pipelines print.
 
     Args:
-        results: Subject ID and success flag for each processed subject.
+        subjects: Subjects that were processed.
+        results: Subject ID and success flag for each subject in the same order as subjects.
 
     Returns:
         IDs of the subjects that succeeded.
     """
-    successful_subjects = [subject for subject, success in results if success]
-    failed_subjects = [subject for subject, success in results if not success]
+    summary = []
+    for cohort in COHORTS:
+        for ses in SESSIONS:
+            group = [ok_result for s, ok_result in zip(subjects, results) if s.cohort == cohort and s.ses == ses]
+            if group:
+                failed = [subject for subject, success in group if not success]
+                summary.append(summary_entry(__file__, cohort, ses, len(group) - len(failed), failed))
 
-    print("\n------------------------------")
-    print("Processing Summary")
-    print("------------------------------")
-    print(f"Successful Subjects ({len(successful_subjects)}):")
-    for s in successful_subjects:
-        print(f" - {s}")
-
-    print(f"\nFailed Subjects ({len(failed_subjects)}):")
-    for s in failed_subjects:
-        print(f" - {s}")
-
-    logging.info(f"Processing complete. Success: {len(successful_subjects)}, Failed: {len(failed_subjects)}")
-    return successful_subjects
+    logger.info(summary_text(summary, None))
+    return [subject for subject, success in results if success]
 
 
 def main() -> None:
@@ -652,15 +632,17 @@ def main() -> None:
     # 1. Environment and logging
     setup_environment()
     TRACTOGRAPHY_WD.mkdir(parents=True, exist_ok=True)
-    setup_logging(SCRIPT_DIR)
+    log_path = run_log_path(__file__, "tractography", None)
+    setup_logging(log_path, debug=DEBUG)
+    print(f"Log: {log_path}")
 
     # 2. Find subjects (test subjects must also pass get_subjects_to_process)
     subjects = get_subjects_to_process()
     if TEST_SUBJECTS:
-        logging.info("TEST MODE ENABLED: Filtering for TEST_SUBJECTS.")
+        logger.info("TEST MODE ENABLED: Filtering for TEST_SUBJECTS.")
         subjects = [s for s in subjects if s.subject_id in TEST_SUBJECTS]
     if not subjects:
-        logging.info("No subjects found to process.")
+        logger.info("No subjects found to process.")
         sys.exit(0)
     log_subject_counts(subjects)
 
@@ -669,7 +651,7 @@ def main() -> None:
         results = pool.map(process_subject, subjects)
 
     # 4. Summary and dataset description
-    successful_subjects = log_summary(results)
+    successful_subjects = log_summary(subjects, results)
     create_dataset_description(str(TRACTOGRAPHY_WD), SPM_PATH, ", ".join(successful_subjects))
 
 

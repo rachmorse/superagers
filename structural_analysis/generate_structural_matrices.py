@@ -1,7 +1,7 @@
 """Generate SIFT2-weighted structural connectivity matrices with MRtrix tck2connectome.
 
-For each subject and session, builds an ROI-to-ROI connectome from the tractogram and
-native space atlas mask, then appends the all-to-all, within-network and subcortical
+Builds an ROI-to-ROI connectome for each subject and session from the tractogram and
+native space atlas mask. Appends the all-to-all, within-network, and subcortical
 matrices to group CSV files.
 """
 
@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 from pathlib import Path
 from typing import List, Literal, Optional
 
@@ -19,10 +18,11 @@ import numpy as np
 import pandas as pd
 
 ATLAS: Literal["schaefer200", "schaefer400"] = "schaefer200"
-TEST_SUBJECT: Optional[str] = None  # e.g. "sub-1014" to run only that subject
+TEST_SUBJECT: Optional[str] = None  # Run only this subject (e.g., "sub-1014")
+DEBUG: bool = False  # Show debug messages
 N_THREADS = 2  # MRtrix uses all cores otherwise
 
-# Pass ATLAS and TEST_SUBJECT to config.py, so config must be imported after this
+# Pass ATLAS and TEST_SUBJECT to config.py. Config must be imported after this
 os.environ["ATLAS"] = ATLAS
 os.environ["TEST_SUBJECT"] = TEST_SUBJECT or ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,6 +42,8 @@ from config import (  # noqa: E402
     TRACTOGRAM,
     TRACTOGRAM_DIRS,
 )
+from log_utils import run_log_path, setup_logging  # noqa: E402
+from pipeline_utils import summary_entry, summary_text  # noqa: E402
 
 # Import functions from functional connectivity script
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fmri_analysis"))
@@ -50,24 +52,7 @@ from compute_functional_connectivity import (  # noqa: E402
     prepare_directories,
 )
 
-
-def setup_logging(output_dir: Path) -> logging.Logger:
-    """Set up basic logging to file and console.
-
-    Args:
-        output_dir: Path to the output directory where the log file will be saved.
-
-    Returns:
-        Logger object for logging messages.
-    """
-    log_file = output_dir / f"structural_connectivity_{datetime.now().strftime('%Y%m%d')}.log"
-
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(levelname)s - %(message)s",
-        handlers=[logging.FileHandler(log_file), logging.StreamHandler()],
-    )
-    return logging.getLogger()
+logger = logging.getLogger(__name__)
 
 
 def get_subjects_to_process(tractogram_dir: Path, mask_dir: Path, output_dir: Path, ses: str) -> List[str]:
@@ -92,19 +77,21 @@ def get_subjects_to_process(tractogram_dir: Path, mask_dir: Path, output_dir: Pa
     for sub_dir in tractogram_dir.glob("sub-*"):
         if not sub_dir.is_dir() or "_ses-" not in sub_dir.name:
             continue
-        sub, session = sub_dir.name.split("_", 1)  # e.g., sub-1283, ses-02
+        sub, session = sub_dir.name.split("_", 1)  # For example, sub-1283 and ses-02
+
+        # Skip other sessions and subjects outside the final cohort before checking their files
+        if session != ses or sub not in SUBJECTS:
+            continue
 
         full = sub_dir / TRACTOGRAM.format(subject=sub, ses=session)
         weights_full = sub_dir / SIFT2_WEIGHTS.format(subject=sub, ses=session)
 
-        if session != ses:
-            continue
         if full.is_file() and weights_full.is_file():
             tractogram_subjects.append(sub_dir.name)
         elif not full.is_file():
-            print(f"Tractogram not found for {sub_dir.name}")
+            logger.warning(f"{sub} {ses}: tractogram not found: {full}")
         else:
-            print(f"SIFT2 weights not found for {sub_dir.name}")
+            logger.warning(f"{sub} {ses}: SIFT2 weights not found: {weights_full}")
 
     # Define output CSV paths
     all_to_all_csv = output_dir / ses / ALL_TO_ALL_DIR / MATRIX_CSV.format(label=ALL_TO_ALL_LABEL)
@@ -117,7 +104,7 @@ def get_subjects_to_process(tractogram_dir: Path, mask_dir: Path, output_dir: Pa
             existing_df = pd.read_csv(all_to_all_csv, index_col="Unnamed: 0")
             existing_subjects = set(existing_df.index)
         except Exception as e:
-            print(f"Error reading existing CSV: {e}")
+            logger.exception(f"{ses}: error reading existing CSV {all_to_all_csv}: {e}")
 
     # Iterate through subjects with tractograms
     for subject in tractogram_subjects:
@@ -125,13 +112,11 @@ def get_subjects_to_process(tractogram_dir: Path, mask_dir: Path, output_dir: Pa
 
         # Check if native space mask exists
         mask_file = mask_dir / session / sub / DWI_MASK.format(subject=sub, ses=session)
-        if sub not in SUBJECTS:
-            continue
         # Check if subject is already processed (in the CSV)
         if mask_file.exists() and sub not in existing_subjects and session == ses:
             subjects_to_process.append(sub)
         elif not mask_file.exists() and session == ses:
-            print(f"Native space mask not found for {subject}")
+            logger.warning(f"{sub} {ses}: native space mask not found: {mask_file}")
 
     print(f"Number of subjects to process: {len(subjects_to_process)}")
     return subjects_to_process
@@ -158,7 +143,7 @@ def save_structural_connectivity(
     # Prepare the group file path
     all_subjects_file = output_dir / MATRIX_CSV.format(label=label)
 
-    # Flatten the matrix, skip diagonal elements
+    # Flatten the matrix and skip diagonal elements
     flat_data = []
     column_names = []
 
@@ -194,7 +179,7 @@ def visualize_sc_data(
         connectivity_matrix: The structural connectivity matrix.
         output_directory: Directory to save the visualization.
         ses: Session identifier (e.g., "ses-01" or "ses-02").
-        cmap: Colormap to use, default 'RdBu_r' to match FC visualization.
+        cmap: Colormap to use (default 'RdBu_r' to match FC visualization).
     """
     # Set up the figure
     plt.figure(figsize=(10, 8))
@@ -236,7 +221,7 @@ def generate_structural_connectivity(
     labels_csv_path: Path,
     run_visualization: bool = True,
 ) -> Optional[np.ndarray]:
-    """Generate a structural connectivity matrix using MRtrix tck2connectome, focusing on ROI-to-ROI connectivity.
+    """Generate a structural connectivity matrix using MRtrix tck2connectome focusing on ROI-to-ROI connectivity.
 
     Args:
         subject: Subject ID.
@@ -302,7 +287,7 @@ def generate_structural_connectivity(
             output = output_file.read()
 
         if "tck2connectome: [WARNING] (This may indicate a poor registration)" in output:
-            print(f"WARNING: Poor registration detected for {subject}. Skipping this subject.")
+            logger.warning(f"{subject} {ses}: poor registration detected. Skipping this subject.")
             return None
 
         # If no poor registration warning, proceed normally
@@ -337,8 +322,8 @@ def generate_structural_connectivity(
         return connectivity_matrix
 
     except subprocess.CalledProcessError as e:
-        logging.error(f"Error processing {subject}: {e}")
-        logging.error(temp_output_file.read_text())  # tck2connectome's own error message
+        # temp_output_file holds tck2connectome's own error message
+        logger.error(f"{subject} {ses}: tck2connectome failed: {e}\n{temp_output_file.read_text()}")
         return None
 
     finally:
@@ -442,17 +427,15 @@ def main() -> None:
     # Create output directory if it does not exist
     SC_ROOT.mkdir(parents=True, exist_ok=True)
 
-    # Setup logging
-    setup_logging(SC_ROOT)
+    # Set up logging
+    log_path = run_log_path(__file__, "structural_connectivity", ATLAS, TEST_SUBJECT)
+    setup_logging(log_path, debug=DEBUG)
+    print(f"Log: {log_path}")
 
-    # Setup MRTrix
+    # Set up MRtrix
     os.environ["PATH"] = f"{MRTRIX_BIN}:{os.environ['PATH']}"
 
-    # Track both failed and successful subjects
-    successful_subjects = []
-    failed_subjects = []
-    all_subjects = []
-
+    summary = []
     for cohort in COHORTS:
         for ses in SESSIONS:
             print("------------------------------")
@@ -470,14 +453,17 @@ def main() -> None:
 
             # Get subjects to process
             subjects = get_subjects_to_process(tractogram_dir, MASK_ROOT, SC_ROOT, ses)
-            all_subjects.extend(subjects)
 
             # For testing with a single subject
             # subjects = ["sub-1191"]
 
+            # Track both failed and successful subjects
+            successful_subjects = []
+            failed_subjects = []
+
             # Process each subject
             for subject in subjects:
-                logging.info(f"Processing {subject} for {ses}...")
+                logger.info(f"Processing {subject} for {ses}...")
 
                 try:
                     result = generate_structural_connectivity(
@@ -493,28 +479,22 @@ def main() -> None:
                     # Check if processing was successful
                     if result is not None:
                         successful_subjects.append(subject)
-                        logging.info(f"Successfully processed {subject}")
+                        logger.info(f"Successfully processed {subject}")
                     else:
                         failed_subjects.append(subject)
-                        logging.error(f"Failed to process {subject} - generate_structural_connectivity returned None")
+                        logger.error(
+                            f"{subject} {ses}: failed to process. generate_structural_connectivity returned None"
+                        )
 
                 except Exception as e:
-                    logging.error(f"{subject}: Error during processing: {e!s}")
+                    logger.exception(f"{subject} {ses}: error during processing: {e!s}")
                     failed_subjects.append(subject)
 
-    # Log summary
-    total_subjects = len(all_subjects)
-    successful_count = len(successful_subjects)
-    failed_count = len(failed_subjects)
+            if subjects:
+                summary.append(summary_entry(__file__, cohort, ses, len(successful_subjects), failed_subjects))
 
-    print("------------------------------")
-    print("Summary")
-    print("------------------------------")
-    logging.info(
-        f"Processing complete: {successful_count}/{total_subjects} successful, {failed_count}/{total_subjects} failed"
-    )
-    if failed_subjects:
-        logging.info(f"Failed subjects: {', '.join(failed_subjects)}")
+    # Log the same summary the pipelines print
+    logger.info(summary_text(summary, ATLAS))
 
 
 if __name__ == "__main__":
