@@ -29,7 +29,7 @@ from config import (
 )
 
 ATLAS: Literal["schaefer200", "schaefer400"] = "schaefer200"
-SESSIONS_TO_AVERAGE: List[Literal["ses-01", "ses-02"]] = ["ses-01"]
+SESSIONS_TO_AVERAGE: List[Literal["ses-01", "ses-02"]] = ["ses-01", "ses-02"]
 
 OUTPUT_PNG = Path(__file__).parent / f"group_mean_connectivity_figure_{ATLAS}.png"
 CACHE_PATH = Path(__file__).parent / f"group_means_{ATLAS}.npz"
@@ -188,7 +188,7 @@ def style_panel(
 
 
 def main() -> None:
-    """Average connectivity across all subjects at ses-01 and save the three-panel figure.
+    """Average connectivity across all subjects and the sessions in SESSIONS_TO_AVERAGE and save the three-panel figure.
 
     For the SFC explanatory figure finished in Lucidchart.
     """
