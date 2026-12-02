@@ -632,7 +632,8 @@ def main() -> None:
     # 1. Environment and logging
     setup_environment()
     TRACTOGRAPHY_WD.mkdir(parents=True, exist_ok=True)
-    log_path = run_log_path(__file__, "tractography", None)
+    test_label = "_".join(sorted(TEST_SUBJECTS)) if TEST_SUBJECTS else None
+    log_path = run_log_path(__file__, "tractography", None, test_label)
     setup_logging(log_path, debug=DEBUG)
     print(f"Log: {log_path}")
 
