@@ -125,6 +125,7 @@ def draw_flow(ns: Dict[str, int]) -> None:
     )
     ax.text(crit_x + 0.15, 1.8, CRITERIA_TEXT, ha="left", va="center", fontsize=fontsize)
 
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(OUTPUT_PATH, dpi=300, bbox_inches="tight", facecolor="white")
     print(f"Saved to {OUTPUT_PATH}")
 

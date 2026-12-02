@@ -115,6 +115,7 @@ def main() -> None:
     for heading, df in sections:
         add_model_section(heading, df)
 
+    OUTPUT_DOCX.parent.mkdir(parents=True, exist_ok=True)
     doc.save(OUTPUT_DOCX)
     print(f"Saved supplementary table to: {OUTPUT_DOCX}")
 

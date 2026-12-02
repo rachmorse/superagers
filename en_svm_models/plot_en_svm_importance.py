@@ -153,6 +153,7 @@ def main() -> None:
     ]
     fig.legend(handles=handles, loc="lower center", ncol=5, fontsize=9, frameon=False, bbox_to_anchor=(0.5, -0.02))
     fig.tight_layout(rect=(0, 0.1, 1, 1))
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUTPUT_PATH, dpi=300, bbox_inches="tight", facecolor="white")
     print(f"Saved figure: {OUTPUT_PATH}")
 

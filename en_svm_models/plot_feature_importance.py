@@ -476,6 +476,7 @@ def main() -> None:
         ax.axis("off")
         x_cursor += w_in + brain_gap
 
+    OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(OUTPUT_PATH, dpi=300, bbox_inches="tight", pad_inches=0.1)
     print(f"Saved to {OUTPUT_PATH}")
     plt.close(fig)
